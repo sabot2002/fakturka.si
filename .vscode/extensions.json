@@ -1,0 +1,12 @@
+{
+  "recommendations": [
+    "dbaeumer.vscode-eslint",
+    "esbenp.prettier-vscode",
+    "mikestead.dotenv",
+    "redhat.vscode-xml",
+    "grapecity.gc-excelviewer",
+    "ritwickdey.liveserver",
+    "humao.rest-client",
+    "eamodio.gitlens"
+  ]
+}

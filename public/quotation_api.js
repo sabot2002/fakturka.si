@@ -1,0 +1,439 @@
+// quotation_api.js
+
+function loadSklad() {
+  fetch("/api/items")
+    .then(async (res) => {
+      if (!res.ok) throw new Error("Server neodpovedá.");
+      return res.json();
+    })
+    .then((data) => {
+      skladItems = data.map((item) => {
+        const cleanItem = {};
+        for (let key in item) {
+          if (item.hasOwnProperty(key)) cleanItem[key.trim()] = item[key];
+        }
+        return cleanItem;
+      });
+    })
+    .catch((err) => console.error(err));
+}
+
+function loadSavedDocument(id, asInvoice = false) {
+  fetch(`/api/documents/${id}`)
+    .then((res) => res.json())
+    .then((doc) => {
+      if (!asInvoice) {
+        parentZpDocument = doc.parentDocument || null;
+        let adv = 0;
+        if (doc.summary && doc.summary.advancePayment) {
+          let val = doc.summary.advancePayment;
+          if (typeof val === "object") val = val["#text"] || 0;
+          adv =
+            parseFloat(
+              String(val)
+                .replace(/[^\d.,-]/g, "")
+                .replace(",", "."),
+            ) || 0;
+        }
+        advancePaymentAmount = adv;
+      }
+
+      currentCompanySnapshot = doc.companySnapshot || null;
+      currentClientSnapshot = doc.clientSnapshot || null;
+      if (currentCompanySnapshot && currentCompanySnapshot.name) {
+        let idx = allCompanies.findIndex(
+          (c) => String(c.id) === String(doc.companyId),
+        );
+        if (idx !== -1) allCompanies[idx] = currentCompanySnapshot;
+      }
+      if (currentClientSnapshot && currentClientSnapshot.name) {
+        let idx = allClients.findIndex(
+          (c) => String(c.id) === String(doc.clientId),
+        );
+        if (idx !== -1) allClients[idx] = currentClientSnapshot;
+      }
+
+      if (!asInvoice) {
+        // 1. Základný manuálny zámok
+        isDocLocked = doc.isLocked === true || doc.isLocked === "true";
+
+        // 2. Zistenie stavu celého reťazca
+        const uniqueId = `${doc.companyId}_${doc.number}`;
+        const childDocs = allDocsForCheck.filter(
+          (d) => String(d.parentDocument) === String(uniqueId),
+        );
+        const hasZpChild = childDocs.some((d) => d.number.includes("ZP"));
+        const hasPpChild = childDocs.some(
+          (d) => d.number.includes("PP") || d.number.includes("FA"),
+        );
+        const hasPaidChild = childDocs.some(
+          (d) => d.isPaid === true || d.isPaid === "true",
+        );
+        const isPaid = doc.isPaid === true || doc.isPaid === "true";
+
+        // 3. Automatický zámok (Ak je samotný doklad zaplatený, alebo má zaplatené dieťa)
+        if (isPaid || hasPaidChild) {
+          isDocLocked = true;
+        }
+
+        // 4. Úprava UI podľa zámku
+        if (isDocLocked) {
+          const displayId = getDisplayId(id);
+          let lockReason = "(Zamknuté)";
+          if (isPaid) lockReason = "(Zaplatené - Zamknuté)";
+          else if (hasPaidChild)
+            lockReason = "(Nadväzujúci doklad je zaplatený - Zamknuté)";
+
+          document.getElementById("pageTitle").innerHTML =
+            `Editor: ${displayId} 🔒 <span style="color:#dc3545; font-size:14px;">${lockReason}</span>`;
+          document.querySelector(
+            'button[onclick="saveQuotation(false)"]',
+          ).style.display = "none";
+          document.querySelector(
+            'button[onclick="discardDraft()"]',
+          ).style.display = "none";
+          document.getElementById("saveCopyBtn").style.display = "none";
+        } else {
+          document.getElementById("saveCopyBtn").style.display = "inline-block";
+        }
+
+        // 5. Zobrazenie tlačidiel pre vytvorenie nových dokladov
+        document.getElementById("createZpBtn").style.display = "none";
+        document.getElementById("createInvoiceBtn").style.display = "none";
+        document.getElementById("createVfBtn").style.display = "none";
+
+        if (doc.number.includes("CP")) {
+          if (!hasZpChild && !hasPpChild && !isDocLocked) {
+            document.getElementById("createZpBtn").style.display =
+              "inline-block";
+            document.getElementById("createInvoiceBtn").style.display =
+              "inline-block";
+          }
+        } else if (doc.number.includes("ZP")) {
+          // Ak je ZP zaplatená a ešte neexistuje PP, povolíme vytvorenie PP
+          if (isPaid && !hasPpChild) {
+            document.getElementById("createVfBtn").style.display =
+              "inline-block";
+          }
+        }
+      } else {
+        isDocLocked = false;
+        document.getElementById("saveCopyBtn").style.display = "none";
+        document.getElementById("createZpBtn").style.display = "none";
+        document.getElementById("createInvoiceBtn").style.display = "none";
+        document.getElementById("createVfBtn").style.display = "none";
+      }
+
+      document.getElementById("companySelect").value = doc.companyId || "";
+      document.getElementById("clientSelect").value = doc.clientId || "";
+      document.getElementById("showFinalRecipient").checked =
+        doc.showFinalRecipient === true || doc.showFinalRecipient === "true";
+
+      updatePreviewsFromData();
+      if (doc.issueDate)
+        document.getElementById("issueDate").value = doc.issueDate;
+      if (doc.deliveryDate)
+        document.getElementById("deliveryDate").value = doc.deliveryDate;
+      if (doc.validUntil)
+        document.getElementById("validUntil").value = doc.validUntil;
+
+      document.getElementById("itemsBody").innerHTML = "";
+      let items = [];
+      if (doc.items && doc.items.item) {
+        items = doc.items.item;
+        if (!Array.isArray(items)) items = [items];
+      }
+      if (items.length === 0) {
+        addRow();
+      } else {
+        items.forEach((item) => {
+          const tr = document.createElement("tr");
+          if (item.isGrouped) tr.classList.add("grouped-row");
+          if (item.originalItems) {
+            if (typeof item.originalItems === "object")
+              tr.dataset.originalItems = JSON.stringify(item.originalItems);
+            else tr.dataset.originalItems = item.originalItems;
+          }
+          const isGrouped = item.isGrouped ? "disabled" : "";
+          const isReadOnly = item.isGrouped || isDocLocked ? "readonly" : "";
+          const isSelectDisabled =
+            item.isGrouped || isDocLocked ? "disabled" : "";
+          tr.innerHTML = `
+                    <td><input type="checkbox" class="select-item" ${isGrouped || isDocLocked ? "disabled" : ""}></td>
+                    <td><input type="text" class="item-code" value="${item.code || ""}" readonly style="background-color: #f8f9fa; border: none; padding: 5px;"></td>
+                    <td><input type="text" class="item-desc" value="${item.description || ""}" oninput="handleItemSearch(this)" autocomplete="off" ${isReadOnly}></td>
+                    <td><input type="number" value="${item.quantity}" min="1" class="item-qty" onchange="calculateTotals()" ${isReadOnly}></td>
+                    <td><input type="text" value="${item.unit}" class="item-unit" ${isReadOnly}></td>
+                    <td><input type="number" value="${item.price}" step="0.01" min="0" class="item-price" onchange="calculateTotals()" ${isReadOnly}></td>
+                    <td><input type="number" value="${item.discount}" min="0" max="100" class="item-discount" onchange="calculateTotals()" ${isReadOnly}></td>
+                    <td><select class="item-vat" onchange="calculateTotals()" ${isSelectDisabled}><option value="0" ${item.vat == "0" ? "selected" : ""}>0%</option><option value="23" ${item.vat == "23" ? "selected" : ""}>23%</option></select></td>
+                    <td class="item-total" style="font-weight: bold;">${item.total}</td>
+                    <td style="display: flex; gap: 5px;">${isDocLocked ? "" : `<button class="btn btn-secondary" style="padding: 5px 10px; background: #dc3545; border: none;" onclick="this.closest('tr').remove(); calculateTotals()">X</button>`}${item.isGrouped && !isDocLocked ? `<button class="btn btn-primary" style="padding: 5px 10px;" title="Rozbaliť" onclick="ungroupRow(this)">↺</button>` : ""}</td>
+                `;
+          document.getElementById("itemsBody").appendChild(tr);
+        });
+      }
+      if (isDocLocked) {
+        document.getElementById("selectAll").disabled = true;
+        document.querySelector('button[onclick="addRow()"]').disabled = true;
+        document.querySelector('button[onclick="groupSelected()"]').disabled =
+          true;
+      }
+      setTimeout(calculateTotals, 50);
+    })
+    .catch((err) => console.error(err));
+}
+
+function loadDraft(defaultCompanyId = "") {
+  const draftStr = localStorage.getItem("draft_cp_" + currentDraftNum);
+  if (!draftStr) {
+    addRow();
+    addRow();
+    addRow();
+    if (defaultCompanyId)
+      document.getElementById("companySelect").value = defaultCompanyId;
+    updatePreviewsFromData();
+    return;
+  }
+  const draft = JSON.parse(draftStr);
+  document.getElementById("companySelect").value =
+    draft.companyId || defaultCompanyId;
+  document.getElementById("clientSelect").value = draft.clientId || "";
+  if (draft.issueDate)
+    document.getElementById("issueDate").value = draft.issueDate;
+  if (draft.deliveryDate)
+    document.getElementById("deliveryDate").value = draft.deliveryDate;
+  if (draft.validUntil)
+    document.getElementById("validUntil").value = draft.validUntil;
+  document.getElementById("showFinalRecipient").checked =
+    draft.showFinalRecipient === true;
+
+  updatePreviewsFromData();
+  document.getElementById("itemsBody").innerHTML = "";
+  draft.items.forEach((item) => {
+    const tr = document.createElement("tr");
+    if (item.isGrouped) tr.classList.add("grouped-row");
+    if (item.originalItems) tr.dataset.originalItems = item.originalItems;
+    const isGrouped = item.isGrouped ? "disabled" : "";
+    const isReadOnly = item.isGrouped ? "readonly" : "";
+    tr.innerHTML = `
+          <td><input type="checkbox" class="select-item" ${isGrouped}></td>
+          <td><input type="text" class="item-code" value="${item.code}" readonly style="background-color: #f8f9fa; border: none; padding: 5px;"></td>
+          <td><input type="text" class="item-desc" value="${item.desc}" oninput="handleItemSearch(this); saveDraft();" autocomplete="off" ${isReadOnly}></td>
+          <td><input type="number" value="${item.qty}" min="1" class="item-qty" onchange="calculateTotals(); saveDraft();" ${isReadOnly}></td>
+          <td><input type="text" value="${item.unit}" class="item-unit" onchange="saveDraft();" ${isReadOnly}></td>
+          <td><input type="number" value="${item.price}" step="0.01" min="0" class="item-price" onchange="calculateTotals(); saveDraft();" ${isReadOnly}></td>
+          <td><input type="number" value="${item.discount}" min="0" max="100" class="item-discount" onchange="calculateTotals(); saveDraft();" ${isReadOnly}></td>
+          <td><select class="item-vat" onchange="calculateTotals(); saveDraft();" ${isGrouped}><option value="0" ${item.vat == "0" ? "selected" : ""}>0%</option><option value="23" ${item.vat == "23" ? "selected" : ""}>23%</option></select></td>
+          <td class="item-total" style="font-weight: bold;">0.00 €</td>
+          <td style="display: flex; gap: 5px;"><button class="btn btn-secondary" style="padding: 5px 10px; background: #dc3545; border: none;" onclick="this.closest('tr').remove(); calculateTotals(); saveDraft();">X</button>${item.isGrouped ? `<button class="btn btn-primary" style="padding: 5px 10px;" title="Rozbaliť" onclick="ungroupRow(this); saveDraft();">↺</button>` : ""}</td>
+      `;
+    document.getElementById("itemsBody").appendChild(tr);
+  });
+  calculateTotals();
+}
+
+function saveDraft() {
+  if (currentSavedId) return;
+  const companyId = document.getElementById("companySelect").value;
+  const clientId = document.getElementById("clientSelect").value;
+  const issueDate = document.getElementById("issueDate").value;
+  const deliveryDate = document.getElementById("deliveryDate").value;
+  const validUntil = document.getElementById("validUntil").value;
+  const showFinalRecipient =
+    document.getElementById("showFinalRecipient").checked;
+
+  const rows = document.querySelectorAll("#itemsBody tr");
+  const items = [];
+  rows.forEach((row) => {
+    items.push({
+      code: row.querySelector(".item-code").value,
+      desc: row.querySelector(".item-desc").value,
+      qty: row.querySelector(".item-qty").value,
+      unit: row.querySelector(".item-unit").value,
+      price: row.querySelector(".item-price").value,
+      discount: row.querySelector(".item-discount").value,
+      vat: row.querySelector(".item-vat").value,
+      isGrouped: row.classList.contains("grouped-row"),
+      originalItems: row.dataset.originalItems || null,
+    });
+  });
+  const draft = {
+    companyId,
+    clientId,
+    issueDate,
+    deliveryDate,
+    validUntil,
+    items,
+    showFinalRecipient,
+  };
+  localStorage.setItem("draft_cp_" + currentDraftNum, JSON.stringify(draft));
+  const msg = document.getElementById("autosaveMsg");
+  if (msg) {
+    msg.style.display = "inline";
+    setTimeout(() => (msg.style.display = "none"), 2000);
+  }
+}
+
+async function saveQuotation(isCopy = false) {
+  const companyId = document.getElementById("companySelect").value;
+  const clientId = document.getElementById("clientSelect").value;
+  if (!companyId || !clientId) {
+    alert("Prosím, vyberte dodávateľa aj odberateľa.");
+    return;
+  }
+  if (currentSavedId && !isCopy) {
+    if (
+      !confirm(
+        `Pozor, dokument bol editovaný.\nPrepíšete pôvodnú verziu. Pokračovať?`,
+      )
+    )
+      return;
+  }
+
+  const items = [];
+  let hasGroupedItems = false;
+  document.querySelectorAll("#itemsBody tr").forEach((row) => {
+    const desc = row.querySelector(".item-desc").value;
+    if (!desc) return;
+    const itemData = {
+      code: row.querySelector(".item-code").value,
+      description: desc,
+      quantity: parseFloat(row.querySelector(".item-qty").value) || 0,
+      unit: row.querySelector(".item-unit").value,
+      price: parseFloat(row.querySelector(".item-price").value) || 0,
+      discount: parseFloat(row.querySelector(".item-discount").value) || 0,
+      vat: parseFloat(row.querySelector(".item-vat").value) || 0,
+      total: row.querySelector(".item-total").textContent,
+    };
+    if (row.classList.contains("grouped-row")) {
+      hasGroupedItems = true;
+      itemData.isGrouped = true;
+      itemData.originalItems = row.dataset.originalItems;
+    }
+    items.push(itemData);
+  });
+  if (items.length === 0) {
+    alert("Pridajte aspoň jednu položku.");
+    return;
+  }
+
+  const cSnapshot = allCompanies.find(
+    (c) => String(c.id) === String(companyId),
+  );
+  const clSnapshot = allClients.find((c) => String(c.id) === String(clientId));
+
+  const documentData = {
+    issueDate: document.getElementById("issueDate").value,
+    deliveryDate: document.getElementById("deliveryDate").value,
+    validUntil: document.getElementById("validUntil").value,
+    companyId,
+    clientId,
+    hasGroupedItems,
+    parentDocument: parentZpDocument || null,
+    showFinalRecipient: document.getElementById("showFinalRecipient").checked,
+    companySnapshot: cSnapshot,
+    clientSnapshot: clSnapshot,
+    items: { item: items },
+    summary: {
+      subtotal: document.getElementById("subtotal").textContent,
+      discountTotal: document.getElementById("discountTotal").textContent,
+      vatTotal: document.getElementById("vatTotal").textContent,
+      grandTotal: document.getElementById("grandTotal").textContent,
+      advancePayment:
+        advancePaymentAmount > 0
+          ? advancePaymentAmount.toFixed(2) + " €"
+          : null,
+    },
+  };
+
+  if (currentSavedId && !isCopy) {
+    documentData.documentNumber = currentSavedId;
+  } else if (!currentSavedId && docType === "VF" && advancePaymentAmount > 0) {
+    // NOVÉ: Ak vytvárame novú vyúčtovaciu faktúru zo zálohy a výsledná suma na úhradu je 0
+    const grandTotalStr = document.getElementById("grandTotal").textContent;
+    const finalToPay =
+      parseFloat(grandTotalStr.replace(" €", "").replace(",", ".")) || 0;
+    if (finalToPay === 0) {
+      documentData.isPaid = true; // Automaticky ju označíme ako zaplatenú
+    }
+  }
+
+  try {
+    const response = await fetch("/api/save-document", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: docType, data: documentData }),
+    });
+    const result = await response.json();
+    if (result.success) {
+      if (!currentSavedId && currentDraftNum)
+        localStorage.removeItem("draft_cp_" + currentDraftNum);
+      if (result.updated)
+        alert(`Zmeny uložené do: ${getDisplayId(result.documentNumber)}`);
+      else
+        alert(
+          `Nový dokument bol uložený!\nČíslo: ${getDisplayId(result.documentNumber)}`,
+        );
+      window.location.href = "/dashboard.html";
+    } else alert("Chyba: " + result.error);
+  } catch (err) {
+    alert("Chyba pri komunikácii so serverom.");
+  }
+}
+
+async function createAdvanceInvoice() {
+  const amount = prompt("Zadajte sumu zálohy (napr. 50% z celkovej sumy):");
+  if (!amount || isNaN(amount)) return;
+  const companyId = document.getElementById("companySelect").value;
+  const clientId = document.getElementById("clientSelect").value;
+  const cSnapshot = allCompanies.find(
+    (c) => String(c.id) === String(companyId),
+  );
+  const clSnapshot = allClients.find((c) => String(c.id) === String(clientId));
+
+  const documentData = {
+    issueDate: new Date().toISOString().split("T")[0],
+    deliveryDate: new Date().toISOString().split("T")[0],
+    validUntil: document.getElementById("validUntil").value,
+    companyId,
+    clientId,
+    parentDocument: currentSavedId,
+    companySnapshot: cSnapshot,
+    clientSnapshot: clSnapshot,
+    items: {
+      item: [
+        {
+          description: "Zálohová platba",
+          quantity: 1,
+          unit: "ks",
+          price: parseFloat(amount),
+          discount: 0,
+          vat: 0,
+          total: parseFloat(amount) + " €",
+        },
+      ],
+    },
+    summary: {
+      subtotal: parseFloat(amount).toFixed(2) + " €",
+      vatTotal: "0.00 €",
+      grandTotal: parseFloat(amount).toFixed(2) + " €",
+    },
+  };
+  try {
+    const response = await fetch("/api/save-document", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "ZP", data: documentData }),
+    });
+    const result = await response.json();
+    if (result.success) {
+      alert(
+        `Zálohová faktúra bola vytvorená: ${getDisplayId(result.documentNumber)}`,
+      );
+      window.location.href = "/dashboard.html";
+    }
+  } catch (err) {
+    alert("Chyba pri vytváraní ZP.");
+  }
+}

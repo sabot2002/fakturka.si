@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="sk">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Moje firmy | Fakturka.si</title>
+    <link rel="stylesheet" href="/navbar.css" />
+    <style>
+      body {
+        font-family: -apple-system, sans-serif;
+        background-color: #f4f7f6;
+        padding: 20px;
+        margin: 0;
+      }
+      .header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 20px;
+      }
+      .card {
+        background: white;
+        padding: 20px;
+        border-radius: 8px;
+        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+        margin-bottom: 20px;
+      }
+      .btn {
+        padding: 10px 15px;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+        text-decoration: none;
+        color: white;
+        font-weight: bold;
+      }
+      .btn-primary {
+        background: #0056b3;
+      }
+      .btn-secondary {
+        background: #6c757d;
+      }
+      .btn-success {
+        background: #28a745;
+      }
+      .btn-warning {
+        background: #ffc107;
+        color: #000;
+      }
+      .btn-small {
+        padding: 5px 10px;
+        font-size: 12px;
+      }
+      .form-row {
+        display: flex;
+        gap: 15px;
+        margin-bottom: 15px;
+      }
+      .form-group {
+        flex: 1;
+      }
+      .form-group label {
+        display: block;
+        margin-bottom: 5px;
+        font-weight: bold;
+        font-size: 14px;
+        color: #555;
+      }
+      .form-group input {
+        width: 100%;
+        padding: 8px;
+        border: 1px solid #ccc;
+        border-radius: 4px;
+        box-sizing: border-box;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        padding: 10px;
+        border-bottom: 1px solid #ddd;
+        text-align: left;
+        font-size: 14px;
+      }
+      th {
+        background-color: #f8f9fa;
+      }
+      #fLogoPreview {
+        max-height: 50px;
+        display: none;
+        margin-top: 5px;
+        border: 1px solid #ddd;
+        padding: 5px;
+        background: #fafafa;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="top-nav">
+      <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
+      <div class="top-nav-links">
+        <a href="/dashboard.html">Dashboard</a>
+        <a href="/settings.html">Nastavenia</a>
+        <div class="nav-dropdown">
+          <a href="#" class="nav-dropdown-btn">Správa ▼</a>
+          <div class="nav-dropdown-content">
+            <a href="/clients.html" target="_blank">Zákazníci</a>
+            <a href="/companies.html" target="_blank">Moje firmy</a>
+          </div>
+        </div>
+        <a href="/index.html" onclick="localStorage.clear()">Odhlásiť sa</a>
+      </div>
+    </div>
+
+    <div class="header">
+      <h1>Moje firmy (Dodávatelia)</h1>
+      <a href="/dashboard.html" class="btn btn-secondary">Späť na Dashboard</a>
+    </div>
+
+    <div class="card">
+      <h3 id="formTitle">Pridať novú firmu</h3>
+      <form id="companyForm">
+        <input type="hidden" id="editCompanyId" value="" />
+        <div class="form-row">
+          <div class="form-group">
+            <label>Názov firmy *</label
+            ><input type="text" id="fName" required />
+          </div>
+          <div class="form-group">
+            <label>IČO</label><input type="text" id="fIco" />
+          </div>
+          <div class="form-group">
+            <label>DIČ</label><input type="text" id="fDic" />
+          </div>
+          <div class="form-group">
+            <label>IČ DPH</label><input type="text" id="fIcDph" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Adresa</label><input type="text" id="fAddress" />
+          </div>
+          <div class="form-group">
+            <label>Mesto</label><input type="text" id="fCity" />
+          </div>
+          <div class="form-group">
+            <label>PSČ</label><input type="text" id="fZip" />
+          </div>
+          <div class="form-group">
+            <label>IBAN</label><input type="text" id="fIban" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Bankové spojenie (názov banky)</label
+            ><input
+              type="text"
+              id="fBankConnection"
+              placeholder="Fio banka a.s."
+            />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Text pod firmou v PDF (DPH status) *</label>
+            <input type="text" id="fDphNote" value="Nie sme platcami DPH." />
+          </div>
+          <div class="form-group">
+            <label>Zápis v registri</label>
+            <input
+              type="text"
+              id="fRegisterNote"
+              placeholder="Zapísaná v Obchodnom registri..."
+            />
+          </div>
+          <div class="form-group">
+            <label>Text pod tabuľkou položiek</label>
+            <input
+              type="text"
+              id="fDphNoteBottom"
+              value="Nie sme platca DPH."
+            />
+          </div>
+          <div class="form-group">
+            <label>Logo firmy</label>
+            <input
+              type="file"
+              id="fLogo"
+              accept="image/png, image/jpeg"
+              style="padding: 5px"
+            />
+            <img id="fLogoPreview" src="" alt="Náhľad loga" />
+          </div>
+        </div>
+        <button type="submit" class="btn btn-success" id="submitBtn">
+          Uložiť firmu
+        </button>
+        <button
+          type="button"
+          class="btn btn-secondary"
+          id="cancelEditBtn"
+          style="display: none"
+          onclick="resetForm()"
+        >
+          Zrušiť úpravy
+        </button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3>Zoznam mojich firiem</h3>
+      <table id="companiesTable">
+        <thead>
+          <tr>
+            <th>Názov</th>
+            <th>IČO</th>
+            <th>DIČ</th>
+            <th>Mesto</th>
+            <th>Akcia</th>
+          </tr>
+        </thead>
+        <tbody id="companiesBody"></tbody>
+      </table>
+    </div>
+
+    <script src="/navbar.js"></script>
+    <script>
+      let fLogoBase64String = "";
+
+      document.getElementById("fLogo").addEventListener("change", function (e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function (event) {
+          fLogoBase64String = event.target.result;
+          const preview = document.getElementById("fLogoPreview");
+          preview.src = fLogoBase64String;
+          preview.style.display = "block";
+        };
+        reader.readAsDataURL(file);
+      });
+
+      function loadCompanies() {
+        fetch("/api/companies")
+          .then((res) => res.json())
+          .then((data) => {
+            const tbody = document.getElementById("companiesBody");
+            tbody.innerHTML = "";
+            data.forEach((c) => {
+              tbody.innerHTML += `
+                        <tr>
+                            <td><strong>${c.name}</strong></td>
+                            <td>${c.ico || "-"}</td>
+                            <td>${c.dic || "-"}</td>
+                            <td>${c.city || "-"}</td>
+                            <td><button class="btn btn-warning btn-small" onclick='editCompany(${JSON.stringify(c).replace(/'/g, "&#39;")})'>Upraviť</button></td>
+                        </tr>
+                    `;
+            });
+          });
+      }
+
+      function editCompany(company) {
+        document.getElementById("editCompanyId").value = company.id;
+        document.getElementById("fName").value = company.name || "";
+        document.getElementById("fIco").value = company.ico || "";
+        document.getElementById("fDic").value = company.dic || "";
+        document.getElementById("fIcDph").value = company.icDph || "";
+        document.getElementById("fAddress").value = company.address || "";
+        document.getElementById("fCity").value = company.city || "";
+        document.getElementById("fZip").value = company.zip || "";
+        document.getElementById("fIban").value = company.iban || "";
+        document.getElementById("fBankConnection").value =
+          company.bankConnection || "";
+        document.getElementById("fDphNote").value =
+          company.dphNote || "Nie sme platcami DPH.";
+        document.getElementById("fRegisterNote").value =
+          company.registerNote || "";
+        document.getElementById("fDphNoteBottom").value =
+          company.dphNoteBottom || "Nie sme platca DPH.";
+
+        fLogoBase64String = company.logoBase64 || "";
+        const preview = document.getElementById("fLogoPreview");
+        if (fLogoBase64String) {
+          preview.src = fLogoBase64String;
+          preview.style.display = "block";
+        } else {
+          preview.style.display = "none";
+          document.getElementById("fLogo").value = "";
+        }
+
+        document.getElementById("formTitle").textContent =
+          "Upraviť firmu: " + company.name;
+        document.getElementById("submitBtn").textContent = "Uložiť zmeny";
+        document.getElementById("cancelEditBtn").style.display = "inline-block";
+        window.scrollTo(0, 0);
+      }
+
+      function resetForm() {
+        document.getElementById("companyForm").reset();
+        document.getElementById("editCompanyId").value = "";
+        document.getElementById("formTitle").textContent = "Pridať novú firmu";
+        document.getElementById("submitBtn").textContent = "Uložiť firmu";
+        document.getElementById("cancelEditBtn").style.display = "none";
+        fLogoBase64String = "";
+        document.getElementById("fLogoPreview").style.display = "none";
+      }
+
+      document.getElementById("companyForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const editId = document.getElementById("editCompanyId").value;
+        const newCompany = {
+          name: document.getElementById("fName").value,
+          ico: document.getElementById("fIco").value,
+          dic: document.getElementById("fDic").value,
+          icDph: document.getElementById("fIcDph").value,
+          address: document.getElementById("fAddress").value,
+          city: document.getElementById("fCity").value,
+          zip: document.getElementById("fZip").value,
+          iban: document.getElementById("fIban").value,
+          bankConnection: document.getElementById("fBankConnection").value,
+          dphNote: document.getElementById("fDphNote").value,
+          registerNote: document.getElementById("fRegisterNote").value,
+          dphNoteBottom: document.getElementById("fDphNoteBottom").value,
+          logoBase64: fLogoBase64String,
+        };
+
+        const method = editId ? "PUT" : "POST";
+        const url = editId ? `/api/companies/${editId}` : "/api/companies";
+
+        fetch(url, {
+          method: method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(newCompany),
+        })
+          .then((res) => res.json())
+          .then((data) => {
+            if (data.success) {
+              resetForm();
+              loadCompanies();
+            } else {
+              alert("Chyba pri ukladaní.");
+            }
+          });
+      });
+
+      loadCompanies();
+    </script>
+  </body>
+</html>

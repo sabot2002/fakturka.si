@@ -1,0 +1,13 @@
+# Závislosti
+node_modules/
+
+# Citlivé údaje
+.env
+
+# Dáta a nahraté súbory
+data/
+uploads/
+
+# Systémové súbory
+.DS_Store
+Thumbs.db

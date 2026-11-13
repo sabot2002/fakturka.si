@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="sk">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Zákazníci | Fakturka.si</title>
+    <link rel="stylesheet" href="/navbar.css" />
+    <style>
+      body {
+        font-family: -apple-system, sans-serif;
+        background-color: #f4f7f6;
+        padding: 20px;
+        margin: 0;
+      }
+      .header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 20px;
+      }
+      .card {
+        background: white;
+        padding: 20px;
+        border-radius: 8px;
+        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+        margin-bottom: 20px;
+      }
+      .btn {
+        padding: 10px 15px;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+        text-decoration: none;
+        color: white;
+        font-weight: bold;
+      }
+      .btn-primary {
+        background: #0056b3;
+      }
+      .btn-secondary {
+        background: #6c757d;
+      }
+      .btn-success {
+        background: #28a745;
+      }
+      .btn-warning {
+        background: #ffc107;
+        color: #000;
+      }
+      .btn-small {
+        padding: 5px 10px;
+        font-size: 12px;
+      }
+      .form-row {
+        display: flex;
+        gap: 15px;
+        margin-bottom: 15px;
+      }
+      .form-group {
+        flex: 1;
+      }
+      .form-group label {
+        display: block;
+        margin-bottom: 5px;
+        font-weight: bold;
+        font-size: 14px;
+        color: #555;
+      }
+      .form-group input {
+        width: 100%;
+        padding: 8px;
+        border: 1px solid #ccc;
+        border-radius: 4px;
+        box-sizing: border-box;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        padding: 10px;
+        border-bottom: 1px solid #ddd;
+        text-align: left;
+        font-size: 14px;
+      }
+      th {
+        background-color: #f8f9fa;
+      }
+      h3 {
+        margin-top: 0;
+        color: #0056b3;
+        border-bottom: 1px solid #eee;
+        padding-bottom: 5px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="top-nav">
+      <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
+      <div class="top-nav-links">
+        <a href="/dashboard.html">Dashboard</a>
+        <a href="/settings.html">Nastavenia</a>
+        <div class="nav-dropdown">
+          <a href="#" class="nav-dropdown-btn">Správa ▼</a>
+          <div class="nav-dropdown-content">
+            <a href="/clients.html" target="_blank">Zákazníci</a>
+            <a href="/companies.html" target="_blank">Moje firmy</a>
+          </div>
+        </div>
+        <a href="/index.html" onclick="localStorage.clear()">Odhlásiť sa</a>
+      </div>
+    </div>
+
+    <div class="header">
+      <h1>Zákazníci</h1>
+      <a href="/dashboard.html" class="btn btn-secondary">Späť na Dashboard</a>
+    </div>
+
+    <div class="card">
+      <h3 id="formTitle">Pridať nového zákazníka</h3>
+      <form id="clientForm">
+        <input type="hidden" id="editClientId" value="" />
+        <div class="form-row">
+          <div class="form-group">
+            <label>Názov firmy / Meno *</label
+            ><input type="text" id="cName" required />
+          </div>
+          <div class="form-group">
+            <label>IČO</label><input type="text" id="cIco" />
+          </div>
+          <div class="form-group">
+            <label>DIČ</label><input type="text" id="cDic" />
+          </div>
+          <div class="form-group">
+            <label>IČ DPH</label><input type="text" id="cIcDph" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Adresa (ulica a číslo)</label
+            ><input type="text" id="cAddress" />
+          </div>
+          <div class="form-group">
+            <label>Mesto</label><input type="text" id="cCity" />
+          </div>
+          <div class="form-group">
+            <label>PSČ</label><input type="text" id="cZip" />
+          </div>
+          <div class="form-group">
+            <label>Krajina</label
+            ><input type="text" id="cCountry" value="Slovensko" />
+          </div>
+        </div>
+
+        <h3 style="margin-top: 20px; font-size: 16px">
+          Konečný príjemca (miesto dodania)
+        </h3>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Meno / Názov</label><input type="text" id="cFinalName" />
+          </div>
+          <div class="form-group">
+            <label>Adresa</label><input type="text" id="cFinalAddress" />
+          </div>
+          <div class="form-group">
+            <label>Mesto</label><input type="text" id="cFinalCity" />
+          </div>
+          <div class="form-group">
+            <label>PSČ</label><input type="text" id="cFinalZip" />
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-success" id="submitBtn">
+          Uložiť zákazníka
+        </button>
+        <button
+          type="button"
+          class="btn btn-secondary"
+          id="cancelEditBtn"
+          style="display: none"
+          onclick="resetForm()"
+        >
+          Zrušiť úpravy
+        </button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3>Zoznam zákazníkov</h3>
+      <table id="clientsTable">
+        <thead>
+          <tr>
+            <th>Názov</th>
+            <th>IČO</th>
+            <th>DIČ</th>
+            <th>Mesto</th>
+            <th>Akcia</th>
+          </tr>
+        </thead>
+        <tbody id="clientsBody"></tbody>
+      </table>
+    </div>
+
+    <script src="/navbar.js"></script>
+    <script>
+      function loadClients() {
+        fetch("/api/clients")
+          .then((res) => res.json())
+          .then((data) => {
+            const tbody = document.getElementById("clientsBody");
+            tbody.innerHTML = "";
+            data.forEach((c) => {
+              tbody.innerHTML += `
+                        <tr>
+                            <td><strong>${c.name}</strong></td>
+                            <td>${c.ico || "-"}</td>
+                            <td>${c.dic || "-"}</td>
+                            <td>${c.city || "-"}</td>
+                            <td><button class="btn btn-warning btn-small" onclick='editClient(${JSON.stringify(c).replace(/'/g, "&#39;")})'>Upraviť</button></td>
+                        </tr>
+                    `;
+            });
+          });
+      }
+
+      function editClient(client) {
+        document.getElementById("editClientId").value = client.id;
+        document.getElementById("cName").value = client.name || "";
+        document.getElementById("cIco").value = client.ico || "";
+        document.getElementById("cDic").value = client.dic || "";
+        document.getElementById("cIcDph").value = client.icDph || "";
+        document.getElementById("cAddress").value = client.address || "";
+        document.getElementById("cCity").value = client.city || "";
+        document.getElementById("cZip").value = client.zip || "";
+        document.getElementById("cCountry").value =
+          client.country || "Slovensko";
+
+        document.getElementById("cFinalName").value = client.finalName || "";
+        document.getElementById("cFinalAddress").value =
+          client.finalAddress || "";
+        document.getElementById("cFinalCity").value = client.finalCity || "";
+        document.getElementById("cFinalZip").value = client.finalZip || "";
+
+        document.getElementById("formTitle").textContent =
+          "Upraviť zákazníka: " + client.name;
+        document.getElementById("submitBtn").textContent = "Uložiť zmeny";
+        document.getElementById("cancelEditBtn").style.display = "inline-block";
+        window.scrollTo(0, 0);
+      }
+
+      function resetForm() {
+        document.getElementById("clientForm").reset();
+        document.getElementById("editClientId").value = "";
+        document.getElementById("formTitle").textContent =
+          "Pridať nového zákazníka";
+        document.getElementById("submitBtn").textContent = "Uložiť zákazníka";
+        document.getElementById("cancelEditBtn").style.display = "none";
+      }
+
+      document.getElementById("clientForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const editId = document.getElementById("editClientId").value;
+
+        const newClient = {
+          name: document.getElementById("cName").value,
+          ico: document.getElementById("cIco").value,
+          dic: document.getElementById("cDic").value,
+          icDph: document.getElementById("cIcDph").value,
+          address: document.getElementById("cAddress").value,
+          city: document.getElementById("cCity").value,
+          zip: document.getElementById("cZip").value,
+          country: document.getElementById("cCountry").value,
+          finalName: document.getElementById("cFinalName").value,
+          finalAddress: document.getElementById("cFinalAddress").value,
+          finalCity: document.getElementById("cFinalCity").value,
+          finalZip: document.getElementById("cFinalZip").value,
+        };
+
+        const method = editId ? "PUT" : "POST";
+        const url = editId ? `/api/clients/${editId}` : "/api/clients";
+
+        fetch(url, {
+          method: method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(newClient),
+        })
+          .then((res) => res.json())
+          .then((data) => {
+            if (data.success) {
+              resetForm();
+              loadClients();
+            } else {
+              alert("Chyba pri ukladaní.");
+            }
+          });
+      });
+
+      loadClients();
+    </script>
+  </body>
+</html>

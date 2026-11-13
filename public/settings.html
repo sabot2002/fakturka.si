@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="sk">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Nastavenia | Fakturka.si</title>
+    <link rel="stylesheet" href="/navbar.css" />
+    <style>
+      body {
+        font-family: -apple-system, sans-serif;
+        background-color: #f4f7f6;
+        margin: 0;
+        padding: 20px;
+      }
+      .content {
+        max-width: 700px;
+        background: white;
+        padding: 30px;
+        border-radius: 8px;
+        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+        margin: 0 auto;
+      }
+      h1 {
+        margin-top: 0;
+        color: #333;
+      }
+      h3 {
+        color: #0056b3;
+        border-bottom: 1px solid #eee;
+        padding-bottom: 5px;
+        margin-top: 30px;
+      }
+      .form-group {
+        margin-bottom: 15px;
+      }
+      .form-group label {
+        display: block;
+        margin-bottom: 5px;
+        font-weight: bold;
+        color: #555;
+        font-size: 14px;
+      }
+      .form-group input[type="text"],
+      .form-group input[type="number"],
+      .form-group input[type="color"],
+      .form-group select,
+      .form-group textarea {
+        width: 100%;
+        padding: 10px;
+        border: 1px solid #ccc;
+        border-radius: 4px;
+        box-sizing: border-box;
+        font-family: inherit;
+      }
+      .form-group textarea {
+        height: 80px;
+        resize: vertical;
+      }
+      .form-row {
+        display: flex;
+        gap: 15px;
+      }
+      .form-row .form-group {
+        flex: 1;
+      }
+      .checkbox-group {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        background: #fff3cd;
+        padding: 15px;
+        border-radius: 4px;
+        border: 1px solid #ffeeba;
+        margin-bottom: 20px;
+      }
+      .checkbox-group input {
+        width: 20px;
+        height: 20px;
+        cursor: pointer;
+      }
+      .checkbox-group label {
+        margin-bottom: 0;
+        cursor: pointer;
+        color: #856404;
+        font-weight: bold;
+      }
+      .btn {
+        padding: 12px 20px;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+        font-weight: bold;
+        background: #0056b3;
+        color: white;
+        font-size: 16px;
+        width: 100%;
+        margin-top: 20px;
+      }
+      .btn:hover {
+        opacity: 0.9;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="top-nav">
+      <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
+      <div class="top-nav-links">
+        <a href="/dashboard.html">Dashboard</a>
+        <a href="/settings.html">Nastavenia</a>
+        <div class="nav-dropdown">
+          <a href="#" class="nav-dropdown-btn">Správa ▼</a>
+          <div class="nav-dropdown-content">
+            <a href="/clients.html" target="_blank">Zákazníci</a>
+            <a href="/companies.html" target="_blank">Moje firmy</a>
+          </div>
+        </div>
+        <a href="/index.html" onclick="localStorage.clear()">Odhlásiť sa</a>
+      </div>
+    </div>
+
+    <div class="content">
+      <h1>Nastavenia systému</h1>
+      <form id="settingsForm">
+        <div class="form-group">
+          <label>Predvolená dodávateľská firma</label>
+          <select id="defaultCompanyId">
+            <option value="">-- Žiadna --</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Aktívna firma (pre nové doklady)</label>
+          <select id="activeCompanyId">
+            <option value="">-- Žiadna --</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Hlavná farba webu</label>
+            <input
+              type="color"
+              id="primaryColor"
+              value="#0056b3"
+              style="height: 45px; padding: 5px"
+            />
+          </div>
+        </div>
+
+        <div class="checkbox-group">
+          <input type="checkbox" id="testMode" checked />
+          <label for="testMode">Testovací režim (blokuje API)</label>
+        </div>
+
+        <h3>Nastavenia pre Cenovú ponuku</h3>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Vystavila a vybavuje (Meno)</label
+            ><input type="text" id="cpContactPerson" />
+          </div>
+          <div class="form-group">
+            <label>Telefón</label><input type="text" id="cpContactPhone" />
+          </div>
+          <div class="form-group">
+            <label>E-mail</label><input type="text" id="cpContactEmail" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Spôsob platby</label
+            ><input type="text" id="cpPaymentMethod" />
+          </div>
+          <div class="form-group">
+            <label>Platnosť ponuky (dni)</label
+            ><input type="number" id="cpValidityDays" value="15" />
+          </div>
+          <div class="form-group">
+            <label>Formát dátumu</label
+            ><input type="text" id="dateFormat" value="DD.MM.YYYY" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Vlastný text na konci ponuky</label>
+          <textarea id="customText"></textarea>
+        </div>
+
+        <h3>Nastavenia pre Faktúru</h3>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Spôsob platby</label
+            ><input type="text" id="faPaymentMethod" />
+          </div>
+          <div class="form-group">
+            <label>Splatnosť faktúry (dni)</label
+            ><input type="number" id="faDueDays" value="15" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Konštantný symbol</label
+            ><input type="text" id="constantSymbol" value="0008" />
+          </div>
+          <div class="form-group">
+            <label>Pätička faktúry</label
+            ><input
+              type="text"
+              id="invoiceFooterText"
+              value="Faktúra slúži zároveň ako dodací list"
+            />
+          </div>
+        </div>
+
+        <h3>Systémové nastavenia</h3>
+        <div class="form-group">
+          <label>Heslo pre opravu číslovania dokladov</label>
+          <input type="text" id="repairPassword" value="admin123" />
+        </div>
+
+        <button type="submit" class="btn">Uložiť všetky nastavenia</button>
+      </form>
+    </div>
+
+    <script src="/navbar.js"></script>
+    <script>
+      fetch("/api/companies")
+        .then((res) => res.json())
+        .then((companies) => {
+          const defSelect = document.getElementById("defaultCompanyId");
+          const actSelect = document.getElementById("activeCompanyId");
+          companies.forEach((c) => {
+            defSelect.innerHTML += `<option value="${c.id}">${c.name}</option>`;
+            actSelect.innerHTML += `<option value="${c.id}">${c.name}</option>`;
+          });
+          loadSettings();
+        });
+
+      function loadSettings() {
+        fetch("/api/settings")
+          .then((res) => res.json())
+          .then((data) => {
+            document.getElementById("defaultCompanyId").value =
+              data.defaultCompanyId || "";
+            document.getElementById("activeCompanyId").value =
+              data.activeCompanyId || "";
+            document.getElementById("primaryColor").value =
+              data.primaryColor || "#0056b3";
+            document.getElementById("testMode").checked =
+              data.testMode !== false;
+
+            document.getElementById("cpContactPerson").value =
+              data.cpContactPerson || "";
+            document.getElementById("cpContactPhone").value =
+              data.cpContactPhone || "";
+            document.getElementById("cpContactEmail").value =
+              data.cpContactEmail || "";
+            document.getElementById("cpPaymentMethod").value =
+              data.cpPaymentMethod || "Prevodom";
+            document.getElementById("cpValidityDays").value =
+              data.cpValidityDays || 15;
+            document.getElementById("dateFormat").value =
+              data.dateFormat || "DD.MM.YYYY";
+            document.getElementById("customText").value = data.customText || "";
+
+            document.getElementById("faPaymentMethod").value =
+              data.faPaymentMethod || "Prevodom";
+            document.getElementById("faDueDays").value = data.faDueDays || 15;
+            document.getElementById("constantSymbol").value =
+              data.constantSymbol || "0008";
+            document.getElementById("invoiceFooterText").value =
+              data.invoiceFooterText || "Faktúra slúži zároveň ako dodací list";
+            document.getElementById("repairPassword").value =
+              data.repairPassword || "admin123";
+          });
+      }
+
+      document
+        .getElementById("settingsForm")
+        .addEventListener("submit", (e) => {
+          e.preventDefault();
+          const newSettings = {
+            defaultCompanyId: document.getElementById("defaultCompanyId").value,
+            activeCompanyId: document.getElementById("activeCompanyId").value,
+            primaryColor: document.getElementById("primaryColor").value,
+            testMode: document.getElementById("testMode").checked,
+
+            cpContactPerson: document.getElementById("cpContactPerson").value,
+            cpContactPhone: document.getElementById("cpContactPhone").value,
+            cpContactEmail: document.getElementById("cpContactEmail").value,
+            cpPaymentMethod: document.getElementById("cpPaymentMethod").value,
+            cpValidityDays:
+              parseInt(document.getElementById("cpValidityDays").value) || 15,
+            dateFormat: document.getElementById("dateFormat").value,
+            customText: document.getElementById("customText").value,
+
+            faPaymentMethod: document.getElementById("faPaymentMethod").value,
+            faDueDays:
+              parseInt(document.getElementById("faDueDays").value) || 15,
+            constantSymbol: document.getElementById("constantSymbol").value,
+            invoiceFooterText:
+              document.getElementById("invoiceFooterText").value,
+            repairPassword: document.getElementById("repairPassword").value,
+          };
+
+          fetch("/api/settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(newSettings),
+          })
+            .then((res) => res.json())
+            .then((data) => {
+              if (data.success) {
+                alert("Nastavenia boli uložené!");
+                window.location.reload();
+              }
+            });
+        });
+    </script>
+  </body>
+</html>
