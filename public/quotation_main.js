@@ -224,7 +224,7 @@ function initEditor(
     } else {
       let nextNum = parseInt(localStorage.getItem("next_draft_num") || "1");
       currentDraftNum = nextNum;
-      localStorage.setItem("next_draft_num", nextNum + 1);
+      // ODSTRÁNENÉ: localStorage.setItem("next_draft_num", nextNum + 1);
       document.getElementById("pageTitle").innerHTML =
         `Nová cenová ponuka (CP${currentDraftNum}) <span id="autosaveMsg" class="autosave-badge">Uložené</span>`;
       loadDraft(defaultCompanyId);

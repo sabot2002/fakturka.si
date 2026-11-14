@@ -234,7 +234,12 @@
     </div>
 
     <div class="filter-bar">
-      <input type="checkbox" id="groupChainsToggle" onchange="renderTable()" />
+      <input
+        type="checkbox"
+        id="groupChainsToggle"
+        onchange="renderTable()"
+        checked
+      />
       <label for="groupChainsToggle"
         >Zoskupiť súvisiace dokumenty (Ponuka ➔ Záloha ➔ Faktúra)</label
       >
@@ -291,53 +296,11 @@
           .then((data) => {
             if (!data.loggedIn) window.location.href = "/index.html";
             else {
-              renderDrafts(); // Načítame drafty do menu
               loadCompanies();
               loadDocuments();
             }
           });
       };
-
-      // Zobrazenie rozpracovaných dokumentov v hornom menu
-      function renderDrafts() {
-        const container = document.getElementById("topNavLinks");
-        const oldDrafts = document.getElementById("draftsLink");
-        if (oldDrafts) oldDrafts.remove();
-
-        let draftCount = 0;
-        let draftLinksHtml = "";
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (key && key.startsWith("draft_cp_")) {
-            const draftNum = key.replace("draft_cp_", "");
-            draftCount++;
-            draftLinksHtml += `<a href="/quotation.html?draft=${draftNum}" style="display: block; padding: 8px 15px; color: #333; text-decoration: none; border-bottom: 1px solid #eee;">✏️ CP${draftNum}</a>`;
-          }
-        }
-
-        if (draftCount > 0) {
-          const draftMenu = document.createElement("div");
-          draftMenu.id = "draftsLink";
-          draftMenu.className = "nav-dropdown";
-          draftMenu.style.position = "relative";
-          draftMenu.style.display = "inline-block";
-          draftMenu.innerHTML = `
-            <a href="#" class="nav-dropdown-btn" style="color: #ff6b6b; font-weight: bold; text-decoration: none;">⚠️ Rozpracované (${draftCount}) ▼</a>
-            <div class="nav-dropdown-content" style="display: none; position: absolute; background: white; min-width: 150px; box-shadow: 0 8px 16px rgba(0,0,0,0.2); z-index: 1; right: 0; border-radius: 4px; margin-top: 5px;">
-              ${draftLinksHtml}
-            </div>
-          `;
-          // Manuálny hover efekt pre dropdown
-          draftMenu.onmouseenter = () =>
-            (draftMenu.querySelector(".nav-dropdown-content").style.display =
-              "block");
-          draftMenu.onmouseleave = () =>
-            (draftMenu.querySelector(".nav-dropdown-content").style.display =
-              "none");
-
-          container.insertBefore(draftMenu, container.firstChild);
-        }
-      }
 
       function loadCompanies() {
         fetch("/api/companies")

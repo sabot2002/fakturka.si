@@ -235,6 +235,14 @@ function loadDraft(defaultCompanyId = "") {
 
 function saveDraft() {
   if (currentSavedId) return;
+  // NOVÉ: Ak je currentDraftNum null alebo undefined, neukladáme
+  if (
+    !currentDraftNum ||
+    currentDraftNum === "null" ||
+    currentDraftNum === "undefined"
+  ) {
+    return;
+  }
   const companyId = document.getElementById("companySelect").value;
   const clientId = document.getElementById("clientSelect").value;
   const issueDate = document.getElementById("issueDate").value;
@@ -268,10 +276,22 @@ function saveDraft() {
     showFinalRecipient,
   };
   localStorage.setItem("draft_cp_" + currentDraftNum, JSON.stringify(draft));
+
+  // NOVÉ: Posunieme čítač pre ďalšiu ponuku až teraz, keď sa naozaj niečo uložilo
+  let nextNum = parseInt(localStorage.getItem("next_draft_num") || "1");
+  if (parseInt(currentDraftNum) >= nextNum) {
+    localStorage.setItem("next_draft_num", parseInt(currentDraftNum) + 1);
+  }
+
   const msg = document.getElementById("autosaveMsg");
   if (msg) {
     msg.style.display = "inline";
     setTimeout(() => (msg.style.display = "none"), 2000);
+  }
+
+  // NOVÉ: Okamžite aktualizujeme menu v navbaru, ak existuje
+  if (typeof renderGlobalDrafts === "function") {
+    renderGlobalDrafts();
   }
 }
 
