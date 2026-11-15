@@ -1,6 +1,5 @@
 // quotation_main.js
 
-// --- GLOBÁLNE PREMENNÉ ---
 let currentCompanySnapshot = null;
 let currentClientSnapshot = null;
 let skladItems = [];
@@ -17,7 +16,6 @@ let appSettings = {};
 let advancePaymentAmount = 0;
 let parentZpDocument = null;
 
-// --- SPUSTENIE STRÁNKY ---
 window.onload = () => {
   try {
     const urlParams = new URLSearchParams(window.location.search);
@@ -31,6 +29,16 @@ window.onload = () => {
     document.getElementById("issueDate").valueAsDate = new Date();
     document.getElementById("deliveryDate").valueAsDate = new Date();
     loadSklad();
+
+    // NOVÉ: Načítanie farby pre top-nav
+    fetch("/api/settings")
+      .then((res) => res.json())
+      .then((settings) => {
+        if (settings.topBarColor) {
+          const topNav = document.getElementById("mainTopNav");
+          if (topNav) topNav.style.backgroundColor = settings.topBarColor;
+        }
+      });
 
     Promise.all([
       fetch("/api/companies").then((res) => res.json()),
@@ -159,16 +167,49 @@ function initEditor(
         if (zpDoc.parentDocument) {
           loadSavedDocument(zpDoc.parentDocument, true);
         } else {
-          alert("Zálohová faktúra neobsahuje odkaz na pôvodnú ponuku.");
-          addRow();
-          addRow();
-          addRow();
+          // OPRAVA: Kopírovanie položiek z voľnej ZP
+          document.getElementById("companySelect").value =
+            zpDoc.companyId || defaultCompanyId;
+          document.getElementById("clientSelect").value = zpDoc.clientId || "";
+          currentCompanySnapshot = zpDoc.companySnapshot || null;
+          currentClientSnapshot = zpDoc.clientSnapshot || null;
+          updatePreviewsFromData();
+
+          document.getElementById("itemsBody").innerHTML = "";
+          let zpItems = [];
+          if (zpDoc.items && zpDoc.items.item) {
+            zpItems = zpDoc.items.item;
+            if (!Array.isArray(zpItems)) zpItems = [zpItems];
+          }
+
+          if (zpItems.length > 0) {
+            zpItems.forEach((item) => {
+              const tr = document.createElement("tr");
+              tr.innerHTML = `
+                <td><input type="checkbox" class="select-item"></td>
+                <td><input type="text" class="item-code" value="${item.code || ""}" readonly style="background-color: #f8f9fa; border: none; padding: 5px;"></td>
+                <td><input type="text" class="item-desc" value="${item.description || ""}" oninput="handleItemSearch(this)" autocomplete="off"></td>
+                <td><input type="number" value="${item.quantity || 1}" min="1" class="item-qty" onchange="calculateTotals()"></td>
+                <td><input type="text" value="${item.unit || "ks"}" class="item-unit"></td>
+                <td><input type="number" value="${item.price || 0}" step="0.01" min="0" class="item-price" onchange="calculateTotals()"></td>
+                <td><input type="number" value="${item.discount || 0}" min="0" max="100" class="item-discount" onchange="calculateTotals()"></td>
+                <td><select class="item-vat" onchange="calculateTotals()"><option value="0" ${item.vat == "0" ? "selected" : ""}>0%</option><option value="23" ${item.vat == "23" ? "selected" : ""}>23%</option></select></td>
+                <td class="item-total" style="font-weight: bold;">${item.total || "0.00 €"}</td>
+                <td><button class="btn btn-secondary" style="padding: 5px 10px; background: #dc3545; border: none;" onclick="this.closest('tr').remove(); calculateTotals()">X</button></td>
+              `;
+              document.getElementById("itemsBody").appendChild(tr);
+            });
+          } else {
+            addRow();
+            addRow();
+            addRow();
+          }
           calculateTotals();
         }
       });
   } else if (fromParam) {
     docType = "PP";
-    parentZpDocument = fromParam; // Zapamätáme si, že táto faktúra patrí k tejto CP
+    parentZpDocument = fromParam;
     const displayFrom = getDisplayId(fromParam);
     document.getElementById("pageTitle").innerHTML =
       `Nová faktúra (z ${displayFrom}) <span id="autosaveMsg" class="autosave-badge">Uložené</span>`;
@@ -176,35 +217,42 @@ function initEditor(
   } else if (
     draftParam &&
     draftParam !== "null" &&
-    draftParam !== "undefined"
+    draftParam !== "undefined" &&
+    draftParam !== "NaN"
   ) {
     currentDraftNum = draftParam;
-    const draftExists = localStorage.getItem("draft_cp_" + currentDraftNum);
+
+    let prefix = "draft_cp_";
+    let typeLabel = "CP";
+    if (typeParam === "ZP") {
+      prefix = "draft_zp_";
+      typeLabel = "ZP";
+      docType = "ZP";
+    } else if (typeParam === "PP" || typeParam === "VF") {
+      prefix = "draft_pp_";
+      typeLabel = "PP";
+      docType = "PP";
+    } else {
+      docType = "CP";
+    }
+
+    const draftExists = localStorage.getItem(prefix + currentDraftNum);
     if (!draftExists) {
-      alert(
-        "Tento rozpracovaný dokument sa už v pamäti nenachádza. Vytváram novú ponuku.",
-      );
-      window.location.href = "/quotation.html";
+      alert("Tento rozpracovaný dokument sa už v pamäti nenachádza.");
+      window.location.href = "/dashboard.html";
       return;
     }
     document.getElementById("pageTitle").innerHTML =
-      `Editor: Rozpracovaná CP${currentDraftNum} <span id="autosaveMsg" class="autosave-badge">Uložené</span>`;
+      `Editor: Rozpracovaná ${typeLabel}${currentDraftNum} <span id="autosaveMsg" class="autosave-badge">Uložené</span>`;
     loadDraft();
   } else {
-    if (typeParam === "PP") {
+    if (typeParam === "PP" || typeParam === "VF") {
       docType = "PP";
+      let nextNum = parseInt(localStorage.getItem("next_draft_pp") || "1");
+      if (isNaN(nextNum)) nextNum = 1;
+      currentDraftNum = nextNum;
       document.getElementById("pageTitle").innerHTML =
-        `Nová faktúra <span id="autosaveMsg" class="autosave-badge">Uložené</span>`;
-      addRow();
-      addRow();
-      addRow();
-      if (defaultCompanyId)
-        document.getElementById("companySelect").value = defaultCompanyId;
-      updatePreviewsFromData();
-    } else if (typeParam === "VF") {
-      docType = "VF";
-      document.getElementById("pageTitle").innerHTML =
-        `Nová vyúčtovacia faktúra <span id="autosaveMsg" class="autosave-badge">Uložené</span>`;
+        `Nová faktúra (PP${currentDraftNum}) <span id="autosaveMsg" class="autosave-badge">Uložené</span>`;
       addRow();
       addRow();
       addRow();
@@ -213,8 +261,11 @@ function initEditor(
       updatePreviewsFromData();
     } else if (typeParam === "ZP") {
       docType = "ZP";
+      let nextNum = parseInt(localStorage.getItem("next_draft_zp") || "1");
+      if (isNaN(nextNum)) nextNum = 1;
+      currentDraftNum = nextNum;
       document.getElementById("pageTitle").innerHTML =
-        `Nová zálohová faktúra <span id="autosaveMsg" class="autosave-badge">Uložené</span>`;
+        `Nová zálohová faktúra (ZP${currentDraftNum}) <span id="autosaveMsg" class="autosave-badge">Uložené</span>`;
       addRow();
       addRow();
       addRow();
@@ -223,8 +274,8 @@ function initEditor(
       updatePreviewsFromData();
     } else {
       let nextNum = parseInt(localStorage.getItem("next_draft_num") || "1");
+      if (isNaN(nextNum)) nextNum = 1;
       currentDraftNum = nextNum;
-      // ODSTRÁNENÉ: localStorage.setItem("next_draft_num", nextNum + 1);
       document.getElementById("pageTitle").innerHTML =
         `Nová cenová ponuka (CP${currentDraftNum}) <span id="autosaveMsg" class="autosave-badge">Uložené</span>`;
       loadDraft(defaultCompanyId);
@@ -259,7 +310,12 @@ function discardDraft() {
     ? "Toto je už uložený dokument. Naozaj ho chcete opustiť bez uloženia zmien?"
     : "Naozaj chcete natrvalo zahodiť túto rozpracovanú ponuku?";
   if (confirm(msg)) {
-    if (!currentSavedId) localStorage.removeItem("draft_cp_" + currentDraftNum);
+    if (!currentSavedId) {
+      let prefix = "draft_cp_";
+      if (docType === "ZP") prefix = "draft_zp_";
+      else if (docType === "PP" || docType === "VF") prefix = "draft_pp_";
+      localStorage.removeItem(prefix + currentDraftNum);
+    }
     window.location.href = "/dashboard.html";
   }
 }

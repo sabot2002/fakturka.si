@@ -1,29 +1,30 @@
 // navbar.js
 
 document.addEventListener("DOMContentLoaded", () => {
-  // Inicializácia menu pri načítaní akejkoľvek stránky
   renderGlobalDrafts();
 });
 
 async function renderGlobalDrafts() {
-  // OPRAVA: Nájdeme menu podľa triedy (iné stránky) alebo podľa ID (dashboard)
   const navLinks =
     document.querySelector(".top-nav-links") ||
     document.getElementById("topNavLinks");
   if (!navLinks) return;
 
-  // Odstránime staré menu, ak existuje
   const oldMenu = document.getElementById("globalDraftsMenu");
   if (oldMenu) oldMenu.remove();
 
-  // Nájdeme všetky rozpracované dokumenty v pamäti
   const draftKeys = Object.keys(localStorage).filter(
-    (k) => k.startsWith("draft_cp_") && k !== "draft_cp_null",
+    (k) =>
+      (k.startsWith("draft_cp_") ||
+        k.startsWith("draft_zp_") ||
+        k.startsWith("draft_pp_")) &&
+      !k.includes("null") &&
+      !k.includes("undefined") &&
+      !k.includes("NaN"),
   );
 
   if (draftKeys.length === 0) return;
 
-  // Potrebujeme mená firiem a zákazníkov, tak si ich stiahneme
   let companies = [];
   let clients = [];
   try {
@@ -39,18 +40,17 @@ async function renderGlobalDrafts() {
 
   let draftLinksHtml = "";
 
-  // Zoradíme ich od najnovších (najvyššie číslo)
   draftKeys.sort((a, b) => {
-    const numA = parseInt(a.replace("draft_cp_", ""));
-    const numB = parseInt(b.replace("draft_cp_", ""));
-    return numB - numA;
+    return b.localeCompare(a);
   });
 
   draftKeys.forEach((key) => {
-    const draftNum = key.replace("draft_cp_", "");
+    const parts = key.split("_");
+    const typeStr = parts[1].toUpperCase();
+    const draftNum = parts[2];
+
     const draftData = JSON.parse(localStorage.getItem(key));
 
-    // Zistíme mená
     const comp = companies.find(
       (c) => String(c.id) === String(draftData.companyId),
     );
@@ -62,13 +62,15 @@ async function renderGlobalDrafts() {
     const cliName = cli ? cli.name : "Nevybraný zákazník";
 
     draftLinksHtml += `
-      <a href="/quotation.html?draft=${draftNum}" style="display: block; padding: 10px 15px; color: #333; text-decoration: none; border-bottom: 1px solid #eee; font-size: 13px; white-space: nowrap;">
-        <strong style="color: #0056b3;">CP${draftNum}</strong> - ${compName} - ${cliName}
-      </a>
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #eee; padding: 5px 15px;">
+        <a href="/quotation.html?type=${typeStr}&draft=${draftNum}" style="color: #333; text-decoration: none; font-size: 13px; white-space: nowrap; flex-grow: 1;">
+          <strong style="color: #0056b3;">${typeStr}${draftNum}</strong> - ${compName} - ${cliName}
+        </a>
+        <button onclick="deleteDraftFromMenu('${key}')" style="background: none; border: none; color: #dc3545; cursor: pointer; font-weight: bold; font-size: 16px; padding: 0 5px;" title="Zahodiť koncept">×</button>
+      </div>
     `;
   });
 
-  // Vytvoríme HTML pre menu
   const menuHtml = `
     <div class="nav-dropdown" id="globalDraftsMenu" style="position: relative; display: inline-block;">
       <a href="#" class="nav-dropdown-btn" style="color: #ff6b6b; font-weight: bold; text-decoration: none;">⚠️ Rozpracované (${draftKeys.length}) ▼</a>
@@ -78,22 +80,21 @@ async function renderGlobalDrafts() {
     </div>
   `;
 
-  // Vložíme ho do navbaru (pred odkaz "Nastavenia")
   const tempDiv = document.createElement("div");
   tempDiv.innerHTML = menuHtml;
   const menuElement = tempDiv.firstElementChild;
+  navLinks.insertBefore(menuElement, navLinks.firstChild);
 
-  // OPRAVA: Vložíme ho na správne miesto podľa toho, aký kontajner sme našli
-  if (navLinks.id === "topNavLinks") {
-    navLinks.insertBefore(menuElement, navLinks.firstChild);
-  } else {
-    navLinks.insertBefore(menuElement, navLinks.firstChild);
-  }
-
-  // Pridáme hover efekt
   menuElement.onmouseenter = () =>
     (menuElement.querySelector(".nav-dropdown-content").style.display =
       "block");
   menuElement.onmouseleave = () =>
     (menuElement.querySelector(".nav-dropdown-content").style.display = "none");
+}
+
+function deleteDraftFromMenu(key) {
+  if (confirm("Naozaj chcete natrvalo zahodiť tento rozpracovaný dokument?")) {
+    localStorage.removeItem(key);
+    renderGlobalDrafts();
+  }
 }

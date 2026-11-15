@@ -5,51 +5,289 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Editor | Fakturka.si</title>
     <link rel="stylesheet" href="/navbar.css" />
-    <!-- NOVÉ: Externý CSS súbor -->
     <link rel="stylesheet" href="/quotation.css" />
+    <style>
+      /* Sticky header pre editor (zobrazuje sa len na monitore, pri tlači sa skryje) */
+      .sticky-header {
+        position: sticky;
+        top: 0;
+        z-index: 100;
+        background-color: #f4f7f6;
+        padding-top: 10px;
+        margin-top: -10px;
+        padding-bottom: 10px;
+        box-shadow: 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+        margin-bottom: 20px;
+      }
+
+      #printSection {
+        display: none;
+      }
+
+      @media print {
+        @page {
+          size: A4 portrait;
+          margin: 15mm;
+        }
+        body {
+          background: white;
+          margin: 0;
+          padding: 0;
+          font-family: Arial, Helvetica, sans-serif;
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
+        }
+
+        .top-nav,
+        .header,
+        .card,
+        .summary,
+        .custom-text-box,
+        #itemDropdown,
+        .modal,
+        .sticky-header {
+          display: none !important;
+        }
+
+        #printSection {
+          display: block !important;
+          width: 100%;
+          font-size: 12px;
+          color: #000;
+          position: relative; /* Dôležité pre absolútne umiestnenie pätičky */
+          min-height: 95vh; /* Zabezpečí, že pätička bude na spodku A4 */
+        }
+
+        #printSection table {
+          width: 100%;
+          border-collapse: collapse;
+          table-layout: fixed;
+        }
+        #printSection th,
+        #printSection td {
+          border: 1px solid #000;
+          padding: 6px;
+          font-size: 12px;
+          box-sizing: border-box;
+          word-wrap: break-word;
+        }
+        #printSection th {
+          background-color: #f2f2f2 !important;
+          text-align: center;
+          font-weight: bold;
+        }
+        #printSection thead {
+          display: table-header-group;
+        }
+        #printSection tr {
+          page-break-inside: avoid;
+        }
+
+        .print-bottom-block {
+          margin-top: 20px;
+          break-inside: avoid;
+          page-break-inside: avoid;
+        }
+
+        .print-summary-wrapper {
+          display: flex;
+          justify-content: flex-end;
+          width: 100%;
+          padding-top: 10px;
+        }
+        .print-summary-box {
+          width: 45%;
+          border: 1px solid #000;
+          box-sizing: border-box;
+        }
+        #printItemsBody td {
+          height: 25px;
+        }
+
+        /* OPRAVA PÄTIČKY: Fixné umiestnenie na spodku stránky */
+        #p-invoice-footer {
+          position: absolute;
+          bottom: 0;
+          left: 0;
+          width: 100%;
+          margin-top: 0;
+        }
+
+        #printSection .invoice-details-table {
+          width: 100%;
+          border-collapse: collapse;
+          border: 1px solid #000;
+          margin-bottom: 0;
+          table-layout: fixed;
+        }
+        #printSection .invoice-details-table td {
+          border: none !important;
+          border-right: 1px solid #000 !important;
+          padding: 4px 6px;
+          font-size: 12px;
+          vertical-align: middle;
+          line-height: 1.2;
+        }
+        #printSection .invoice-details-table td:last-child {
+          border-right: none !important;
+        }
+        #printSection .invoice-details-table .label {
+          font-weight: bold;
+          white-space: nowrap;
+        }
+      }
+    </style>
   </head>
   <body>
-    <div class="top-nav">
-      <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
-      <div class="top-nav-links">
-        <a href="/dashboard.html">Dashboard</a>
-        <a href="/settings.html">Nastavenia</a>
-        <div class="nav-dropdown">
-          <a href="#" class="nav-dropdown-btn">Správa ▼</a>
-          <div class="nav-dropdown-content">
-            <a href="/clients.html" target="_blank">Zákazníci</a>
-            <a href="/companies.html" target="_blank">Moje firmy</a>
+    <div class="sticky-header">
+      <div class="top-nav" id="mainTopNav">
+        <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
+        <div class="top-nav-links">
+          <a href="/dashboard.html">Dashboard</a>
+          <a href="/settings.html">Nastavenia</a>
+          <div class="nav-dropdown">
+            <a href="#" class="nav-dropdown-btn">Správa ▼</a>
+            <div class="nav-dropdown-content">
+              <a href="/clients.html" target="_blank">Zákazníci</a>
+              <a href="/companies.html" target="_blank">Moje firmy</a>
+            </div>
           </div>
+          <a href="/index.html" onclick="localStorage.clear()">Odhlásiť sa</a>
         </div>
-        <a href="/index.html" onclick="localStorage.clear()">Odhlásiť sa</a>
+      </div>
+
+      <div class="header" style="margin-top: 15px">
+        <h1 id="pageTitle">
+          Načítavam...
+          <span id="autosaveMsg" class="autosave-badge">Uložené</span>
+        </h1>
+        <div>
+          <button class="btn btn-secondary" onclick="preparePrint()">
+            🖨️ Vytlačiť / PDF
+          </button>
+          <button class="btn btn-danger" onclick="discardDraft()">
+            Zahodiť
+          </button>
+          <a href="/dashboard.html" class="btn btn-secondary">Späť</a>
+
+          <button
+            class="btn btn-primary"
+            id="createZpBtn"
+            style="display: none"
+            onclick="createAdvanceInvoice()"
+          >
+            Vystaviť zálohovú faktúru
+          </button>
+          <button
+            class="btn btn-warning"
+            id="createVfBtn"
+            style="display: none"
+            onclick="createSettlementInvoice()"
+          >
+            Vytvoriť vyúčtovaciu faktúru
+          </button>
+          <button
+            class="btn btn-info"
+            id="createInvoiceBtn"
+            style="display: none; background-color: #17a2b8; color: white"
+            onclick="createInvoiceFromCP()"
+          >
+            Vytvoriť faktúru
+          </button>
+
+          <button
+            class="btn btn-warning"
+            id="saveCopyBtn"
+            style="display: none"
+            onclick="saveQuotation(true)"
+          >
+            Uložiť ako kópiu
+          </button>
+          <button class="btn btn-success" onclick="saveQuotation(false)">
+            Uložiť
+          </button>
+        </div>
       </div>
     </div>
 
     <!-- TLAČOVÁ ŠABLÓNA -->
     <div id="printSection">
-      <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 9px;">
-        <img id="p-logo" src="" alt="Logo" style="max-height: 80px; max-width: 250px; display: none" />
-        <div style="border: 1px solid #000; padding: 10px 20px; font-size: 18px; font-weight: bold; text-align: center;">
+      <div
+        style="
+          display: flex;
+          justify-content: space-between;
+          align-items: flex-start;
+          margin-bottom: 9px;
+        "
+      >
+        <img
+          id="p-logo"
+          src=""
+          alt="Logo"
+          style="max-height: 80px; max-width: 250px; display: none"
+        />
+        <div
+          style="
+            border: 1px solid #000;
+            padding: 10px 20px;
+            font-size: 18px;
+            font-weight: bold;
+            text-align: center;
+          "
+        >
           <span id="p-doc-type-title">Cenová ponuka:</span>
           <span id="p-doc-number">-</span>
         </div>
       </div>
 
-      <div style="display: flex; justify-content: space-between; margin-bottom: 9px;">
-        <div style="width: 48%; display: flex; flex-direction: column;">
-          <div style="font-weight: bold; margin-bottom: 5px; font-size: 14px;">Dodávateľ:</div>
-          <div style="border: 1px solid #000; padding: 10px; min-height: 110px; font-size: 13px; line-height: 1.4;">
-            <strong id="p-company-name" style="font-size: 14px;">Meno firmy</strong><br />
+      <div
+        style="
+          display: flex;
+          justify-content: space-between;
+          margin-bottom: 9px;
+        "
+      >
+        <div style="width: 48%; display: flex; flex-direction: column">
+          <div style="font-weight: bold; margin-bottom: 5px; font-size: 14px">
+            Dodávateľ:
+          </div>
+          <div
+            style="
+              border: 1px solid #000;
+              padding: 10px;
+              min-height: 110px;
+              font-size: 13px;
+              line-height: 1.4;
+            "
+          >
+            <strong id="p-company-name" style="font-size: 14px"
+              >Meno firmy</strong
+            ><br />
             <span id="p-company-address">Adresa</span><br />
             <span id="p-company-city">Mesto</span><br />
-            <div style="display: flex; margin-top: 5px;"><span style="width: 60px;">IČO:</span><span id="p-company-ico">-</span></div>
-            <div style="display: flex;"><span style="width: 60px;">DIČ:</span><span id="p-company-dic">-</span></div>
-            <div style="display: flex;"><span style="width: 60px;" id="p-company-icdph-label">IČ DPH:</span><span id="p-company-icdph">-</span></div>
+            <div style="display: flex; margin-top: 5px">
+              <span style="width: 60px">IČO:</span
+              ><span id="p-company-ico">-</span>
+            </div>
+            <div style="display: flex">
+              <span style="width: 60px">DIČ:</span
+              ><span id="p-company-dic">-</span>
+            </div>
+            <div style="display: flex">
+              <span style="width: 60px" id="p-company-icdph-label">IČ DPH:</span
+              ><span id="p-company-icdph">-</span>
+            </div>
           </div>
-          <div style="font-size: 10px; margin-top: 5px;" id="p-company-dph-note"></div>
-          <div style="font-size: 10px; margin-top: 2px; color: #555;" id="p-company-register-note"></div>
+          <div
+            style="font-size: 10px; margin-top: 5px"
+            id="p-company-dph-note"
+          ></div>
+          <div
+            style="font-size: 10px; margin-top: 2px; color: #555"
+            id="p-company-register-note"
+          ></div>
 
-          <div style="margin-top: auto; padding-top: 9px; line-height: 1.5;">
+          <div style="margin-top: auto; padding-top: 9px; line-height: 1.5">
             <strong>Vystavil a vybavuje:</strong><br />
             <span id="p-contact-person"></span><br />
             <span id="p-contact-phone"></span><br />
@@ -57,20 +295,54 @@
           </div>
         </div>
 
-        <div style="width: 48%; display: flex; flex-direction: column;">
-          <div style="font-weight: bold; margin-bottom: 5px; font-size: 14px;">Odberateľ:</div>
-          <div style="border: 1px solid #000; padding: 10px; min-height: 110px; font-size: 13px; line-height: 1.4;">
-            <strong id="p-client-name" style="font-size: 14px;">Meno zákazníka</strong><br />
+        <div style="width: 48%; display: flex; flex-direction: column">
+          <div style="font-weight: bold; margin-bottom: 5px; font-size: 14px">
+            Odberateľ:
+          </div>
+          <div
+            style="
+              border: 1px solid #000;
+              padding: 10px;
+              min-height: 110px;
+              font-size: 13px;
+              line-height: 1.4;
+            "
+          >
+            <strong id="p-client-name" style="font-size: 14px"
+              >Meno zákazníka</strong
+            ><br />
             <span id="p-client-address">Adresa</span><br />
             <span id="p-client-city">Mesto</span><br />
-            <div style="display: flex; margin-top: 5px;"><span style="width: 60px;">IČO:</span><span id="p-client-ico">-</span></div>
-            <div style="display: flex;"><span style="width: 60px;">DIČ:</span><span id="p-client-dic">-</span></div>
-            <div style="display: flex;"><span style="width: 60px;">IČ DPH:</span><span id="p-client-icdph">-</span></div>
+            <div style="display: flex; margin-top: 5px">
+              <span style="width: 60px">IČO:</span
+              ><span id="p-client-ico">-</span>
+            </div>
+            <div style="display: flex">
+              <span style="width: 60px">DIČ:</span
+              ><span id="p-client-dic">-</span>
+            </div>
+            <div style="display: flex">
+              <span style="width: 60px">IČ DPH:</span
+              ><span id="p-client-icdph">-</span>
+            </div>
           </div>
 
-          <div id="invoice-final-recipient-block" style="display: none; margin-top: 9px;">
-            <div style="font-weight: bold; margin-bottom: 5px; font-size: 14px;">Konečný príjemca:</div>
-            <div style="border: 1px solid #000; padding: 8px; min-height: 75px; font-size: 13px; line-height: 1.4;">
+          <div
+            id="invoice-final-recipient-block"
+            style="display: none; margin-top: 9px"
+          >
+            <div style="font-weight: bold; margin-bottom: 5px; font-size: 14px">
+              Konečný príjemca:
+            </div>
+            <div
+              style="
+                border: 1px solid #000;
+                padding: 8px;
+                min-height: 75px;
+                font-size: 13px;
+                line-height: 1.4;
+              "
+            >
               <strong id="p-final-recipient-name">&nbsp;</strong><br />
               <span id="p-final-recipient-address">&nbsp;</span><br />
               <span id="p-final-recipient-city">&nbsp;</span><br />
@@ -78,101 +350,226 @@
             </div>
           </div>
 
-          <div id="cp-dates-block" style="display: none; margin-top: auto; padding-top: 9px; line-height: 1.6;">
-            <div style="display: flex;"><span style="width: 120px;">Dátum vystavenia:</span><strong id="p-date-issue-cp">-</strong></div>
-            <div style="display: flex;"><span style="width: 120px;">Platnosť do:</span><strong id="p-date-valid-cp">-</strong></div>
-            <div style="display: flex;"><span style="width: 120px;">Spôsob platby:</span><strong id="p-payment-method-cp">Prevodom</strong></div>
+          <div
+            id="cp-dates-block"
+            style="
+              display: none;
+              margin-top: auto;
+              padding-top: 9px;
+              line-height: 1.6;
+            "
+          >
+            <div style="display: flex">
+              <span style="width: 120px">Dátum vystavenia:</span
+              ><strong id="p-date-issue-cp">-</strong>
+            </div>
+            <div style="display: flex">
+              <span style="width: 120px">Platnosť do:</span
+              ><strong id="p-date-valid-cp">-</strong>
+            </div>
+            <div style="display: flex">
+              <span style="width: 120px">Spôsob platby:</span
+              ><strong id="p-payment-method-cp">Prevodom</strong>
+            </div>
           </div>
         </div>
       </div>
 
-      <div id="invoice-bank-block" style="display: none; margin-bottom: 9px;">
+      <div id="invoice-bank-block" style="display: none; margin-bottom: 9px">
         <table class="invoice-details-table">
-          <colgroup><col style="width: 21%;" /><col style="width: 29%;" /><col style="width: 21%;" /><col style="width: 29%;" /></colgroup>
-          <tr><td class="label">Bankové spojenie:</td><td class="value" id="p-bank-connection"></td><td class="label">Dátum vystavenia:</td><td class="value" id="p-date-issue-2"></td></tr>
-          <tr><td class="label">IBAN:</td><td class="value" id="p-iban"></td><td class="label">Dátum dodania:</td><td class="value" id="p-delivery-date"></td></tr>
-          <tr><td class="label">Variabilný symbol:</td><td class="value" id="p-vs"></td><td class="label">Dátum splatnosti:</td><td class="value" id="p-date-valid-2"></td></tr>
-          <tr><td class="label">Konštantný symbol:</td><td class="value" id="p-ks"></td><td class="label">Spôsob platby:</td><td class="value" id="p-payment-method-2"></td></tr>
+          <colgroup>
+            <col style="width: 21%" />
+            <col style="width: 29%" />
+            <col style="width: 21%" />
+            <col style="width: 29%" />
+          </colgroup>
+          <tr>
+            <td class="label">Bankové spojenie:</td>
+            <td class="value" id="p-bank-connection"></td>
+            <td class="label">Dátum vystavenia:</td>
+            <td class="value" id="p-date-issue-2"></td>
+          </tr>
+          <tr>
+            <td class="label">IBAN:</td>
+            <td class="value" id="p-iban"></td>
+            <td class="label">Dátum dodania:</td>
+            <td class="value" id="p-delivery-date"></td>
+          </tr>
+          <tr>
+            <td class="label">Variabilný symbol:</td>
+            <td class="value" id="p-vs"></td>
+            <td class="label">Dátum splatnosti:</td>
+            <td class="value" id="p-date-valid-2"></td>
+          </tr>
+          <tr>
+            <td class="label">Konštantný symbol:</td>
+            <td class="value" id="p-ks"></td>
+            <td class="label">Spôsob platby:</td>
+            <td class="value" id="p-payment-method-2"></td>
+          </tr>
         </table>
       </div>
 
-      <table style="width: 100%; border-collapse: collapse; margin-bottom: 5px;">
+      <table style="width: 100%; border-collapse: collapse; margin-bottom: 5px">
         <thead>
           <tr>
-            <th style="width: 5%;">ID</th>
-            <th style="width: 39%; text-align: left;">Názov položky</th>
-            <th style="width: 8%;">Počet</th>
-            <th style="width: 6%;">MJ</th>
-            <th style="width: 12%;">Cena<br />bez DPH / MJ</th>
-            <th style="width: 8%;">Zľava</th>
-            <th style="width: 8%;">DPH</th>
-            <th style="width: 14%;">Cena<br />s DPH</th>
+            <th style="width: 5%">ID</th>
+            <th style="width: 39%; text-align: left">Názov položky</th>
+            <th style="width: 8%">Počet</th>
+            <th style="width: 6%">MJ</th>
+            <th style="width: 12%">Cena<br />bez DPH / MJ</th>
+            <th style="width: 8%">Zľava</th>
+            <th style="width: 8%">DPH</th>
+            <th style="width: 14%">Cena<br />s DPH</th>
           </tr>
         </thead>
         <tbody id="printItemsBody"></tbody>
       </table>
 
-      <div style="font-size: 11px; margin-bottom: 20px;" id="p-company-dph-note-bottom"></div>
+      <div
+        style="font-size: 11px; margin-bottom: 20px"
+        id="p-company-dph-note-bottom"
+      ></div>
 
       <div class="print-bottom-block">
         <div class="print-summary-wrapper">
           <div class="print-summary-box">
-            <div style="display: flex; border-bottom: 1px solid #000;">
-              <div style="padding: 5px 10px; width: 60%; font-weight: bold;">DPH</div>
-              <div style="padding: 5px 10px; width: 40%; text-align: right; font-weight: bold;" id="p-vat">0.00 €</div>
+            <div style="display: flex; border-bottom: 1px solid #000">
+              <div style="padding: 5px 10px; width: 60%; font-weight: bold">
+                DPH
+              </div>
+              <div
+                style="
+                  padding: 5px 10px;
+                  width: 40%;
+                  text-align: right;
+                  font-weight: bold;
+                "
+                id="p-vat"
+              >
+                0.00 €
+              </div>
             </div>
-            <div style="display: flex; border-bottom: 1px solid #000;">
-              <div style="padding: 5px 10px; width: 60%; font-weight: bold;">Spolu</div>
-              <div style="padding: 5px 10px; width: 40%; text-align: right; font-weight: bold;" id="p-subtotal">0.00 €</div>
+            <div style="display: flex; border-bottom: 1px solid #000">
+              <div style="padding: 5px 10px; width: 60%; font-weight: bold">
+                Spolu
+              </div>
+              <div
+                style="
+                  padding: 5px 10px;
+                  width: 40%;
+                  text-align: right;
+                  font-weight: bold;
+                "
+                id="p-subtotal"
+              >
+                0.00 €
+              </div>
             </div>
-            <div style="display: none; border-bottom: 1px solid #000;" id="p-advance-row">
-              <div style="padding: 5px 10px; width: 60%; font-weight: bold;">Zaplatená záloha:</div>
-              <div style="padding: 5px 10px; width: 40%; text-align: right; font-weight: bold; color: #dc3545;" id="p-advance-amount">0.00 €</div>
+            <div
+              style="display: none; border-bottom: 1px solid #000"
+              id="p-advance-row"
+            >
+              <div style="padding: 5px 10px; width: 60%; font-weight: bold">
+                Zaplatená záloha:
+              </div>
+              <div
+                style="
+                  padding: 5px 10px;
+                  width: 40%;
+                  text-align: right;
+                  font-weight: bold;
+                  color: #dc3545;
+                "
+                id="p-advance-amount"
+              >
+                0.00 €
+              </div>
             </div>
-            <div style="display: flex; border-bottom: 1px solid #000;">
-              <div style="padding: 5px 10px; width: 60%; font-weight: bold;">Zľava</div>
-              <div style="padding: 5px 10px; width: 40%; text-align: right; font-weight: bold;" id="p-discount">0.00 €</div>
+            <div style="display: flex; border-bottom: 1px solid #000">
+              <div style="padding: 5px 10px; width: 60%; font-weight: bold">
+                Zľava
+              </div>
+              <div
+                style="
+                  padding: 5px 10px;
+                  width: 40%;
+                  text-align: right;
+                  font-weight: bold;
+                "
+                id="p-discount"
+              >
+                0.00 €
+              </div>
             </div>
-            <div style="display: flex; background: #f2f2f2;">
-              <div style="padding: 5px 10px; width: 60%; font-weight: bold;">CELKOVÁ SUMA s DPH</div>
-              <div style="padding: 5px 10px; width: 40%; text-align: right; font-weight: bold; font-size: 14px;" id="p-grandtotal">0.00 €</div>
+            <div style="display: flex; background: #f2f2f2">
+              <div style="padding: 5px 10px; width: 60%; font-weight: bold">
+                CELKOVÁ SUMA s DPH
+              </div>
+              <div
+                style="
+                  padding: 5px 10px;
+                  width: 40%;
+                  text-align: right;
+                  font-weight: bold;
+                  font-size: 14px;
+                "
+                id="p-grandtotal"
+              >
+                0.00 €
+              </div>
             </div>
           </div>
         </div>
-        <div style="margin-top: 30px; font-size: 11px; line-height: 1.5; text-align: left;" id="p-invoice-footer"></div>
-        <div style="margin-top: 5px; font-size: 11px; line-height: 1.5;" id="p-custom-text"></div>
       </div>
+
+      <!-- Pätička mimo print-bottom-block, aby sa mohla absolútne umiestniť na spodok -->
+      <div
+        id="p-invoice-footer"
+        style="font-size: 11px; line-height: 1.5; text-align: left"
+      ></div>
+      <div
+        style="margin-top: 5px; font-size: 11px; line-height: 1.5"
+        id="p-custom-text"
+      ></div>
     </div>
 
-    <!-- WEBOVÝ EDITOR -->
+    <!-- WEBOVÝ EDITOR (rovnaký ako predtým) -->
     <div id="itemDropdown" class="item-dropdown"></div>
     <div id="clientModal" class="modal">
       <div class="modal-content">
-        <div class="modal-header"><h2>Vybrať zákazníka</h2><span class="close-btn" onclick="closeModal('clientModal')">&times;</span></div>
-        <input type="text" id="clientSearch" class="search-input" placeholder="Hľadať..." onkeyup="filterList('client')" />
+        <div class="modal-header">
+          <h2>Vybrať zákazníka</h2>
+          <span class="close-btn" onclick="closeModal('clientModal')"
+            >&times;</span
+          >
+        </div>
+        <input
+          type="text"
+          id="clientSearch"
+          class="search-input"
+          placeholder="Hľadať..."
+          onkeyup="filterList('client')"
+        />
         <div id="clientList" class="list-container"></div>
       </div>
     </div>
     <div id="companyModal" class="modal">
       <div class="modal-content">
-        <div class="modal-header"><h2>Vybrať dodávateľa</h2><span class="close-btn" onclick="closeModal('companyModal')">&times;</span></div>
-        <input type="text" id="companySearch" class="search-input" placeholder="Hľadať..." onkeyup="filterList('company')" />
+        <div class="modal-header">
+          <h2>Vybrať dodávateľa</h2>
+          <span class="close-btn" onclick="closeModal('companyModal')"
+            >&times;</span
+          >
+        </div>
+        <input
+          type="text"
+          id="companySearch"
+          class="search-input"
+          placeholder="Hľadať..."
+          onkeyup="filterList('company')"
+        />
         <div id="companyList" class="list-container"></div>
-      </div>
-    </div>
-
-    <div class="header">
-      <h1 id="pageTitle">Načítavam... <span id="autosaveMsg" class="autosave-badge">Uložené</span></h1>
-      <div>
-        <button class="btn btn-secondary" onclick="preparePrint()">🖨️ Vytlačiť / PDF</button>
-        <button class="btn btn-danger" onclick="discardDraft()">Zahodiť</button>
-        <a href="/dashboard.html" class="btn btn-secondary">Späť</a>
-        
-        <button class="btn btn-primary" id="createZpBtn" style="display: none" onclick="createAdvanceInvoice()">Vystaviť zálohovú faktúru</button>
-        <button class="btn btn-warning" id="createVfBtn" style="display: none" onclick="createSettlementInvoice()">Vytvoriť vyúčtovaciu faktúru</button>
-        <button class="btn btn-info" id="createInvoiceBtn" style="display: none; background-color: #17a2b8; color: white;" onclick="createInvoiceFromCP()">Vytvoriť faktúru</button>
-        <button class="btn btn-warning" id="saveCopyBtn" style="display: none" onclick="saveQuotation(true)">Uložiť ako kópiu</button>
-        <button class="btn btn-success" onclick="saveQuotation(false)">Uložiť</button>
       </div>
     </div>
 
@@ -182,10 +579,20 @@
           <label>Dodávateľ</label>
           <div class="preview-box">
             <div class="preview-info">
-              <div class="preview-name" id="previewCompanyName">-- Nevybraná firma --</div>
-              <div class="preview-details" id="previewCompanyDetails">IČO: - | DIČ: -</div>
+              <div class="preview-name" id="previewCompanyName">
+                -- Nevybraná firma --
+              </div>
+              <div class="preview-details" id="previewCompanyDetails">
+                IČO: - | DIČ: -
+              </div>
             </div>
-            <button class="btn btn-primary btn-small" type="button" onclick="openModal('companyModal')">Zmeniť</button>
+            <button
+              class="btn btn-primary btn-small"
+              type="button"
+              onclick="openModal('companyModal')"
+            >
+              Zmeniť
+            </button>
           </div>
           <input type="hidden" id="companySelect" />
         </div>
@@ -193,23 +600,59 @@
           <label>Odberateľ</label>
           <div class="preview-box">
             <div class="preview-info">
-              <div class="preview-name" id="previewClientName">-- Nevybraný zákazník --</div>
-              <div class="preview-details" id="previewClientDetails">IČO: - | DIČ: -</div>
+              <div class="preview-name" id="previewClientName">
+                -- Nevybraný zákazník --
+              </div>
+              <div class="preview-details" id="previewClientDetails">
+                IČO: - | DIČ: -
+              </div>
             </div>
-            <button class="btn btn-primary btn-small" type="button" onclick="openModal('clientModal')">Zmeniť</button>
+            <button
+              class="btn btn-primary btn-small"
+              type="button"
+              onclick="openModal('clientModal')"
+            >
+              Zmeniť
+            </button>
           </div>
           <input type="hidden" id="clientSelect" />
-          
-          <div id="finalRecipientContainer" style="margin-top: 10px; display: none; align-items: center;">
-            <input type="checkbox" id="showFinalRecipient" onchange="saveDraft()" style="width: 18px; height: 18px; margin-right: 8px; cursor: pointer;">
-            <label for="showFinalRecipient" style="margin: 0; font-weight: normal; cursor: pointer;">Zobraziť údaje konečného príjemcu</label>
+
+          <div
+            id="finalRecipientContainer"
+            style="margin-top: 10px; display: none; align-items: center"
+          >
+            <input
+              type="checkbox"
+              id="showFinalRecipient"
+              onchange="saveDraft()"
+              style="
+                width: 18px;
+                height: 18px;
+                margin-right: 8px;
+                cursor: pointer;
+              "
+            />
+            <label
+              for="showFinalRecipient"
+              style="margin: 0; font-weight: normal; cursor: pointer"
+              >Zobraziť údaje konečného príjemcu</label
+            >
           </div>
         </div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Dátum vystavenia</label><input type="date" id="issueDate" onchange="saveDraft()" /></div>
-        <div class="form-group"><label>Dátum dodania</label><input type="date" id="deliveryDate" onchange="saveDraft()" /></div>
-        <div class="form-group"><label>Platnosť do / Splatnosť</label><input type="date" id="validUntil" onchange="saveDraft()" /></div>
+        <div class="form-group">
+          <label>Dátum vystavenia</label
+          ><input type="date" id="issueDate" onchange="saveDraft()" />
+        </div>
+        <div class="form-group">
+          <label>Dátum dodania</label
+          ><input type="date" id="deliveryDate" onchange="saveDraft()" />
+        </div>
+        <div class="form-group">
+          <label>Platnosť do / Splatnosť</label
+          ><input type="date" id="validUntil" onchange="saveDraft()" />
+        </div>
       </div>
     </div>
 
@@ -217,7 +660,13 @@
       <table id="itemsTable">
         <thead>
           <tr>
-            <th width="40"><input type="checkbox" id="selectAll" onchange="toggleAll(this)" /></th>
+            <th width="40">
+              <input
+                type="checkbox"
+                id="selectAll"
+                onchange="toggleAll(this)"
+              />
+            </th>
             <th width="60">Kód</th>
             <th>Popis položky</th>
             <th width="70">Množ.</th>
@@ -231,24 +680,42 @@
         </thead>
         <tbody id="itemsBody"></tbody>
       </table>
-      <div style="margin-top: 15px; display: flex; gap: 10px;">
-        <button class="btn btn-primary" onclick="addRow()">+ Pridať položku</button>
-        <button class="btn btn-warning" onclick="groupSelected()">Spojiť vybrané (Schovať)</button>
+      <div style="margin-top: 15px; display: flex; gap: 10px">
+        <button class="btn btn-primary" onclick="addRow()">
+          + Pridať položku
+        </button>
+        <button class="btn btn-warning" onclick="groupSelected()">
+          Spojiť vybrané (Schovať)
+        </button>
       </div>
     </div>
 
     <div class="summary">
       <table class="summary-table">
-        <tr><td>Medzisúčet (bez DPH):</td><td id="subtotal">0.00 €</td></tr>
-        <tr><td>Zľava:</td><td id="discountTotal">0.00 €</td></tr>
-        <tr><td>DPH:</td><td id="vatTotal">0.00 €</td></tr>
-        <tr id="advancePaymentRow" style="display: none;"><td>Zaplatená záloha:</td><td id="advancePaymentTotal" style="color: #dc3545;">-0.00 €</td></tr>
-        <tr class="total-row"><td>Celkom k úhrade:</td><td id="grandTotal">0.00 €</td></tr>
+        <tr>
+          <td>Medzisúčet (bez DPH):</td>
+          <td id="subtotal">0.00 €</td>
+        </tr>
+        <tr>
+          <td>Zľava:</td>
+          <td id="discountTotal">0.00 €</td>
+        </tr>
+        <tr>
+          <td>DPH:</td>
+          <td id="vatTotal">0.00 €</td>
+        </tr>
+        <tr id="advancePaymentRow" style="display: none">
+          <td>Zaplatená záloha:</td>
+          <td id="advancePaymentTotal" style="color: #dc3545">-0.00 €</td>
+        </tr>
+        <tr class="total-row">
+          <td>Celkom k úhrade:</td>
+          <td id="grandTotal">0.00 €</td>
+        </tr>
       </table>
     </div>
     <div class="custom-text-box" id="customTextBox" style="display: none"></div>
 
-    <!-- NAČÍTANIE EXTERNÝCH JS SÚBOROV -->
     <script src="/navbar.js"></script>
     <script src="/quotation_main.js"></script>
     <script src="/quotation_ui.js"></script>

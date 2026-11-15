@@ -54,10 +54,8 @@ function loadSavedDocument(id, asInvoice = false) {
       }
 
       if (!asInvoice) {
-        // 1. Základný manuálny zámok
         isDocLocked = doc.isLocked === true || doc.isLocked === "true";
 
-        // 2. Zistenie stavu celého reťazca
         const uniqueId = `${doc.companyId}_${doc.number}`;
         const childDocs = allDocsForCheck.filter(
           (d) => String(d.parentDocument) === String(uniqueId),
@@ -71,12 +69,10 @@ function loadSavedDocument(id, asInvoice = false) {
         );
         const isPaid = doc.isPaid === true || doc.isPaid === "true";
 
-        // 3. Automatický zámok (Ak je samotný doklad zaplatený, alebo má zaplatené dieťa)
         if (isPaid || hasPaidChild) {
           isDocLocked = true;
         }
 
-        // 4. Úprava UI podľa zámku
         if (isDocLocked) {
           const displayId = getDisplayId(id);
           let lockReason = "(Zamknuté)";
@@ -97,7 +93,6 @@ function loadSavedDocument(id, asInvoice = false) {
           document.getElementById("saveCopyBtn").style.display = "inline-block";
         }
 
-        // 5. Zobrazenie tlačidiel pre vytvorenie nových dokladov
         document.getElementById("createZpBtn").style.display = "none";
         document.getElementById("createInvoiceBtn").style.display = "none";
         document.getElementById("createVfBtn").style.display = "none";
@@ -110,7 +105,6 @@ function loadSavedDocument(id, asInvoice = false) {
               "inline-block";
           }
         } else if (doc.number.includes("ZP")) {
-          // Ak je ZP zaplatená a ešte neexistuje PP, povolíme vytvorenie PP
           if (isPaid && !hasPpChild) {
             document.getElementById("createVfBtn").style.display =
               "inline-block";
@@ -185,7 +179,11 @@ function loadSavedDocument(id, asInvoice = false) {
 }
 
 function loadDraft(defaultCompanyId = "") {
-  const draftStr = localStorage.getItem("draft_cp_" + currentDraftNum);
+  let prefix = "draft_cp_";
+  if (docType === "ZP") prefix = "draft_zp_";
+  else if (docType === "PP" || docType === "VF") prefix = "draft_pp_";
+
+  const draftStr = localStorage.getItem(prefix + currentDraftNum);
   if (!draftStr) {
     addRow();
     addRow();
@@ -235,14 +233,14 @@ function loadDraft(defaultCompanyId = "") {
 
 function saveDraft() {
   if (currentSavedId) return;
-  // NOVÉ: Ak je currentDraftNum null alebo undefined, neukladáme
   if (
     !currentDraftNum ||
     currentDraftNum === "null" ||
-    currentDraftNum === "undefined"
-  ) {
+    currentDraftNum === "undefined" ||
+    currentDraftNum === "NaN"
+  )
     return;
-  }
+
   const companyId = document.getElementById("companySelect").value;
   const clientId = document.getElementById("clientSelect").value;
   const issueDate = document.getElementById("issueDate").value;
@@ -275,12 +273,23 @@ function saveDraft() {
     items,
     showFinalRecipient,
   };
-  localStorage.setItem("draft_cp_" + currentDraftNum, JSON.stringify(draft));
 
-  // NOVÉ: Posunieme čítač pre ďalšiu ponuku až teraz, keď sa naozaj niečo uložilo
-  let nextNum = parseInt(localStorage.getItem("next_draft_num") || "1");
+  let prefix = "draft_cp_";
+  let nextCounterKey = "next_draft_num";
+  if (docType === "ZP") {
+    prefix = "draft_zp_";
+    nextCounterKey = "next_draft_zp";
+  } else if (docType === "PP" || docType === "VF") {
+    prefix = "draft_pp_";
+    nextCounterKey = "next_draft_pp";
+  }
+
+  localStorage.setItem(prefix + currentDraftNum, JSON.stringify(draft));
+
+  let nextNum = parseInt(localStorage.getItem(nextCounterKey) || "1");
+  if (isNaN(nextNum)) nextNum = 1;
   if (parseInt(currentDraftNum) >= nextNum) {
-    localStorage.setItem("next_draft_num", parseInt(currentDraftNum) + 1);
+    localStorage.setItem(nextCounterKey, parseInt(currentDraftNum) + 1);
   }
 
   const msg = document.getElementById("autosaveMsg");
@@ -289,7 +298,6 @@ function saveDraft() {
     setTimeout(() => (msg.style.display = "none"), 2000);
   }
 
-  // NOVÉ: Okamžite aktualizujeme menu v navbaru, ak existuje
   if (typeof renderGlobalDrafts === "function") {
     renderGlobalDrafts();
   }
@@ -370,12 +378,11 @@ async function saveQuotation(isCopy = false) {
   if (currentSavedId && !isCopy) {
     documentData.documentNumber = currentSavedId;
   } else if (!currentSavedId && docType === "VF" && advancePaymentAmount > 0) {
-    // NOVÉ: Ak vytvárame novú vyúčtovaciu faktúru zo zálohy a výsledná suma na úhradu je 0
     const grandTotalStr = document.getElementById("grandTotal").textContent;
     const finalToPay =
       parseFloat(grandTotalStr.replace(" €", "").replace(",", ".")) || 0;
     if (finalToPay === 0) {
-      documentData.isPaid = true; // Automaticky ju označíme ako zaplatenú
+      documentData.isPaid = true;
     }
   }
 
@@ -387,8 +394,12 @@ async function saveQuotation(isCopy = false) {
     });
     const result = await response.json();
     if (result.success) {
-      if (!currentSavedId && currentDraftNum)
-        localStorage.removeItem("draft_cp_" + currentDraftNum);
+      if (!currentSavedId && currentDraftNum) {
+        let prefix = "draft_cp_";
+        if (docType === "ZP") prefix = "draft_zp_";
+        else if (docType === "PP" || docType === "VF") prefix = "draft_pp_";
+        localStorage.removeItem(prefix + currentDraftNum);
+      }
       if (result.updated)
         alert(`Zmeny uložené do: ${getDisplayId(result.documentNumber)}`);
       else

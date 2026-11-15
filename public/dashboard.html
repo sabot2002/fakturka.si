@@ -11,6 +11,16 @@
         margin: 0;
         padding: 20px;
       }
+      .sticky-top {
+        position: sticky;
+        top: 0;
+        z-index: 100;
+        background-color: #f4f7f6;
+        padding-top: 20px;
+        margin-top: -20px;
+        padding-bottom: 10px;
+        box-shadow: 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+      }
       .top-company-bar {
         display: flex;
         align-items: center;
@@ -26,6 +36,7 @@
         border-radius: 4px;
         border: none;
         font-size: 14px;
+        color: #000;
       }
       .header-actions {
         display: flex;
@@ -47,6 +58,7 @@
         color: white;
         font-weight: bold;
         font-size: 14px;
+        white-space: nowrap;
       }
       .btn-primary {
         background: #0056b3;
@@ -86,7 +98,6 @@
         color: #0056b3;
         border-bottom: 3px solid #0056b3;
       }
-
       .filter-bar {
         margin-bottom: 15px;
         display: flex;
@@ -107,17 +118,18 @@
         cursor: pointer;
         color: #2c3e50;
       }
-
       .content {
         background: white;
-        padding: 20px;
+        padding: 0;
         border-radius: 8px;
         box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+        max-height: calc(100vh - 320px);
+        overflow-y: auto;
       }
       table {
         width: 100%;
         border-collapse: collapse;
-        margin-top: 10px;
+        margin-top: 0;
       }
       th,
       td {
@@ -130,8 +142,12 @@
         background-color: #f8f9fa;
         font-weight: bold;
         color: #555;
+        white-space: nowrap;
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
       }
-
       tr:hover {
         background-color: #f9fbfd;
       }
@@ -146,7 +162,6 @@
       .chain-root-row td {
         border-top: 1px solid #eee;
       }
-
       .btn-small {
         padding: 5px 10px;
         font-size: 12px;
@@ -158,91 +173,100 @@
         font-weight: bold;
         background: #e9ecef;
         color: #495057;
+        white-space: nowrap;
       }
       .lock-checkbox {
         width: 20px;
         height: 20px;
         cursor: pointer;
       }
+      .action-cell {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
     </style>
   </head>
   <body>
-    <div class="top-company-bar">
-      <div style="display: flex; align-items: center; gap: 15px">
-        <span style="font-weight: bold; font-size: 16px">Firma :</span>
-        <select id="globalCompanySelect" onchange="changeActiveCompany()">
-          <option value="">-- Vyberte firmu --</option>
-        </select>
-      </div>
-      <div
-        style="display: flex; gap: 15px; font-size: 14px; align-items: center"
-        id="topNavLinks"
-      >
-        <!-- Tu sa dynamicky vloží odkaz na Rozpracované dokumenty -->
-        <a href="/settings.html" style="color: white; text-decoration: none"
-          >Nastavenia</a
+    <div class="sticky-top">
+      <div class="top-company-bar" id="mainTopBar">
+        <div style="display: flex; align-items: center; gap: 15px">
+          <span style="font-weight: bold; font-size: 16px">Firma :</span>
+          <select id="globalCompanySelect" onchange="changeActiveCompany()">
+            <option value="">-- Vyberte firmu --</option>
+          </select>
+        </div>
+        <div
+          style="display: flex; gap: 15px; font-size: 14px; align-items: center"
+          id="topNavLinks"
         >
-        <a href="/clients.html" style="color: white; text-decoration: none"
-          >Zákazníci</a
-        >
+          <a href="/settings.html" style="color: white; text-decoration: none"
+            >Nastavenia</a
+          >
+          <a href="/clients.html" style="color: white; text-decoration: none"
+            >Zákazníci</a
+          >
+        </div>
       </div>
-    </div>
 
-    <div class="header-actions">
-      <h1>Uložené dokumenty</h1>
-      <div class="action-buttons">
-        <button
-          class="btn btn-outline"
-          onclick="repairNumbering()"
-          title="Oprava číslovania (vyžaduje heslo)"
-        >
-          ⚙️ Oprava čísel
+      <div class="header-actions">
+        <h1>Uložené dokumenty</h1>
+        <div class="action-buttons">
+          <button
+            class="btn btn-outline"
+            id="adminBtn"
+            onclick="toggleAdmin()"
+            title="Odomknutie/Zamknutie dokumentov"
+          >
+            🔐 Administrátor
+          </button>
+          <a
+            id="linkNewZp"
+            href="/quotation.html?type=ZP"
+            class="btn btn-outline"
+            style="color: #dc3545; border-color: #dc3545"
+            >+ nová zálohová faktúra</a
+          >
+          <a
+            id="linkNewPp"
+            href="/quotation.html?type=PP"
+            class="btn btn-outline"
+            style="color: #dc3545; border-color: #dc3545"
+            >+ nová faktúra</a
+          >
+          <a id="linkNewCp" href="/quotation.html" class="btn btn-primary"
+            >+ Vytvoriť novú ponuku</a
+          >
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab-btn active" onclick="filterDocs('all', this)">
+          Všetky
         </button>
-        <a
-          id="linkNewZp"
-          href="/quotation.html?type=ZP"
-          class="btn btn-outline"
-          style="color: #dc3545; border-color: #dc3545"
-          >+ nová zálohová faktúra</a
-        >
-        <a
-          id="linkNewPp"
-          href="/quotation.html?type=PP"
-          class="btn btn-outline"
-          style="color: #dc3545; border-color: #dc3545"
-          >+ nová faktúra</a
-        >
-        <a id="linkNewCp" href="/quotation.html" class="btn btn-primary"
-          >+ Vytvoriť novú ponuku</a
+        <button class="tab-btn" onclick="filterDocs('CP', this)">
+          Cenové ponuky
+        </button>
+        <button class="tab-btn" onclick="filterDocs('ZP', this)">
+          Zálohové faktúry
+        </button>
+        <button class="tab-btn" onclick="filterDocs('PP', this)">
+          Vyúčtovacie faktúry
+        </button>
+      </div>
+
+      <div class="filter-bar">
+        <input
+          type="checkbox"
+          id="groupChainsToggle"
+          onchange="renderTable()"
+          checked
+        />
+        <label for="groupChainsToggle"
+          >Zoskupiť súvisiace dokumenty (Ponuka ➔ Záloha ➔ Faktúra)</label
         >
       </div>
-    </div>
-
-    <div class="tabs">
-      <button class="tab-btn active" onclick="filterDocs('all', this)">
-        Všetky
-      </button>
-      <button class="tab-btn" onclick="filterDocs('CP', this)">
-        Cenové ponuky
-      </button>
-      <button class="tab-btn" onclick="filterDocs('ZP', this)">
-        Zálohové faktúry
-      </button>
-      <button class="tab-btn" onclick="filterDocs('PP', this)">
-        Vyúčtovacie faktúry
-      </button>
-    </div>
-
-    <div class="filter-bar">
-      <input
-        type="checkbox"
-        id="groupChainsToggle"
-        onchange="renderTable()"
-        checked
-      />
-      <label for="groupChainsToggle"
-        >Zoskupiť súvisiace dokumenty (Ponuka ➔ Záloha ➔ Faktúra)</label
-      >
     </div>
 
     <div class="content">
@@ -250,9 +274,10 @@
         <thead>
           <tr>
             <th>Číslo dokumentu</th>
+            <th>Moja firma</th>
+            <th>Zákazník</th>
             <th>Typ</th>
             <th>Dátum</th>
-            <th>Zákazník</th>
             <th>Suma</th>
             <th style="text-align: center">Zamknuté 🔒</th>
             <th style="text-align: center">Zaplatené 💰</th>
@@ -261,7 +286,7 @@
         </thead>
         <tbody id="documentsBody">
           <tr>
-            <td colspan="8" style="text-align: center">
+            <td colspan="9" style="text-align: center">
               Načítavam dokumenty...
             </td>
           </tr>
@@ -275,8 +300,9 @@
       let allCompanies = [];
       let allDocs = [];
       let activeFilter = "all";
+      let appSettings = {};
+      let adminTimer = null;
 
-      // Paleta farieb pre odlíšenie firiem
       const COMPANY_COLORS = [
         "#e74c3c",
         "#3498db",
@@ -291,6 +317,17 @@
       ];
 
       window.onload = () => {
+        fetch("/api/settings")
+          .then((res) => res.json())
+          .then((settings) => {
+            appSettings = settings;
+            if (settings.topBarColor)
+              document.getElementById("mainTopBar").style.backgroundColor =
+                settings.topBarColor;
+            checkAdminStatus();
+          })
+          .catch((e) => console.log("Nepodarilo sa načítať nastavenia."));
+
         fetch("/api/auth/status")
           .then((res) => res.json())
           .then((data) => {
@@ -301,6 +338,53 @@
             }
           });
       };
+
+      function checkAdminStatus() {
+        const pwd = sessionStorage.getItem("adminPwd");
+        const btn = document.getElementById("adminBtn");
+        if (pwd) {
+          btn.textContent = "🔓 Zamknúť admin režim";
+          btn.style.backgroundColor = "#ffc107";
+          btn.style.color = "#000";
+        } else {
+          btn.textContent = "🔐 Administrátor";
+          btn.style.backgroundColor = "white";
+          btn.style.color = "#333";
+        }
+      }
+
+      function toggleAdmin() {
+        const pwd = sessionStorage.getItem("adminPwd");
+        if (pwd) {
+          // Vypnutie admin režimu
+          sessionStorage.removeItem("adminPwd");
+          if (adminTimer) clearTimeout(adminTimer);
+          checkAdminStatus();
+          renderTable();
+        } else {
+          // Zapnutie admin režimu
+          const newPwd = prompt(
+            "Zadajte ADMINISTRÁTORSKÉ heslo pre odomknutie políčok:",
+          );
+          if (!newPwd) return;
+          sessionStorage.setItem("adminPwd", newPwd);
+
+          // Spustenie časovača
+          const timeoutSec = appSettings.adminTimeout || 60;
+          if (adminTimer) clearTimeout(adminTimer);
+          adminTimer = setTimeout(() => {
+            sessionStorage.removeItem("adminPwd");
+            checkAdminStatus();
+            renderTable();
+            alert(
+              "Administrátorský režim bol automaticky ukončený z dôvodu nečinnosti.",
+            );
+          }, timeoutSec * 1000);
+
+          checkAdminStatus();
+          renderTable();
+        }
+      }
 
       function loadCompanies() {
         fetch("/api/companies")
@@ -313,7 +397,6 @@
               select.innerHTML += `<option value="${c.id}">${c.name}</option>`;
             });
             if (activeId) select.value = activeId;
-
             updateCreateLinks();
             renderTable();
           });
@@ -329,7 +412,6 @@
       function updateCreateLinks() {
         const compId = document.getElementById("globalCompanySelect").value;
         const suffix = compId ? `companyId=${compId}` : "";
-
         document.getElementById("linkNewZp").href =
           `/quotation.html?type=ZP&${suffix}`;
         document.getElementById("linkNewPp").href =
@@ -379,6 +461,10 @@
           (c) => String(c.id) === String(doc.clientId),
         );
         const clientName = client ? client.name : "Neznámy zákazník";
+        const company = allCompanies.find(
+          (c) => String(c.id) === String(doc.companyId),
+        );
+        const companyName = company ? company.name : "-";
         const uniqueId = `${doc.companyId}_${doc.number}`;
 
         let typeLabel = "Cenová ponuka";
@@ -386,12 +472,13 @@
           typeLabel = "Faktúra";
         if (doc.number.includes("ZP")) typeLabel = "Zálohová faktúra";
         if (doc.number.includes("VF")) typeLabel = "Vyúčtovacia faktúra";
-
         const dateStr = doc.date
           ? new Date(doc.date).toLocaleDateString("sk-SK")
           : "-";
+
         const isLocked = doc.isLocked === true || doc.isLocked === "true";
         const isPaid = doc.isPaid === true || doc.isPaid === "true";
+        const isActuallyLocked = isLocked || isPaid;
 
         const childDocs = allDocs.filter(
           (d) => String(d.parentDocument) === String(uniqueId),
@@ -401,9 +488,29 @@
           (d) => d.number.includes("PP") || d.number.includes("FA"),
         );
 
+        const isAdmin = !!sessionStorage.getItem("adminPwd");
+        const isZpWithPp = doc.number.includes("ZP") && hasPpChild;
+        const canEditLock = isAdmin && !isZpWithPp;
+
+        let lockDisabled = isActuallyLocked && !canEditLock ? "disabled" : "";
+        let paidDisabled = isPaid && !canEditLock ? "disabled" : "";
+
+        let paidCheckbox = "";
+        if (
+          doc.number.includes("ZP") ||
+          doc.number.includes("PP") ||
+          doc.number.includes("FA")
+        ) {
+          paidCheckbox = `<input type="checkbox" class="lock-checkbox" ${isPaid ? "checked" : ""} ${paidDisabled} onchange="togglePaid('${uniqueId}', this.checked)">`;
+        } else {
+          paidCheckbox = `<span style="color:#ccc;">-</span>`;
+        }
+
         let actionBtns = `<a href="/quotation.html?id=${uniqueId}" class="btn btn-primary btn-small">Otvoriť</a>`;
-        if (!isLocked) {
+        if (!isLocked && !isPaid) {
           actionBtns += ` <button class="btn btn-danger btn-small" onclick="deleteDoc('${uniqueId}')">Vymazať</button>`;
+        } else if (isPaid) {
+          actionBtns += ` <span class="badge" style="background:#cce5ff; color:#004085; margin-left:5px;">🔒 Zaplatené</span>`;
         }
 
         if (doc.number.includes("CP")) {
@@ -429,20 +536,7 @@
           actionBtns += ` <a href="/quotation.html?id=${doc.parentDocument}" class="btn btn-secondary btn-small" style="background:#17a2b8; border-color:#17a2b8; margin-left:5px;" title="Zobraziť pôvodný doklad">Pôvod: ${displayParent}</a>`;
         }
 
-        let paidCheckbox = "";
-        if (
-          doc.number.includes("ZP") ||
-          doc.number.includes("PP") ||
-          doc.number.includes("FA")
-        ) {
-          paidCheckbox = `<input type="checkbox" class="lock-checkbox" ${isPaid ? "checked" : ""} onchange="togglePaid('${uniqueId}', this.checked)">`;
-        } else {
-          paidCheckbox = `<span style="color:#ccc;">-</span>`;
-        }
-
         const rowClass = isGroupedMode ? "chain-group-row" : "";
-
-        // Zistenie farby pre firmu
         const selectedCompanyId = document.getElementById(
           "globalCompanySelect",
         ).value;
@@ -460,15 +554,12 @@
         return `
           <tr class="${rowClass}">
             <td style="${borderLeftStyle}"><strong>${doc.number}</strong></td>
-            <td><span class="badge">${typeLabel}</span></td>
-            <td>${dateStr}</td>
-            <td>${clientName}</td>
+            <td>${companyName}</td><td>${clientName}</td>
+            <td><span class="badge">${typeLabel}</span></td><td>${dateStr}</td>
             <td style="font-weight: bold;">${doc.grandTotal}</td>
-            <td style="text-align: center;">
-              <input type="checkbox" class="lock-checkbox" ${isLocked ? "checked" : ""} onchange="toggleLock('${uniqueId}', this.checked)">
-            </td>
+            <td style="text-align: center;"><input type="checkbox" class="lock-checkbox" ${isActuallyLocked ? "checked" : ""} ${lockDisabled} onchange="toggleLock('${uniqueId}', this.checked)"></td>
             <td style="text-align: center;">${paidCheckbox}</td>
-            <td>${actionBtns}</td>
+            <td class="action-cell">${actionBtns}</td>
           </tr>
         `;
       }
@@ -499,7 +590,7 @@
 
         if (filteredDocs.length === 0) {
           tbody.innerHTML =
-            '<tr><td colspan="8" style="text-align: center; color: #666;">Žiadne dokumenty pre túto firmu / kategóriu.</td></tr>';
+            '<tr><td colspan="9" style="text-align: center; color: #666;">Žiadne dokumenty pre túto firmu / kategóriu.</td></tr>';
           return;
         }
 
@@ -516,9 +607,13 @@
             groups[rootId].docs.push(doc);
           });
 
-          const sortedGroups = Object.values(groups).sort((a, b) =>
-            b.root.number.localeCompare(a.root.number),
-          );
+          const sortedGroups = Object.values(groups).sort((a, b) => {
+            return (
+              new Date(b.root.date).getTime() -
+                new Date(a.root.date).getTime() ||
+              b.root.number.localeCompare(a.root.number)
+            );
+          });
 
           sortedGroups.forEach((group, index) => {
             group.docs.sort((a, b) => {
@@ -529,39 +624,41 @@
               };
               return getWeight(a.number) - getWeight(b.number);
             });
-
             group.docs.forEach((doc) => {
               tbody.innerHTML += generateRowHtml(doc, true);
             });
-
             if (index < sortedGroups.length - 1) {
-              tbody.innerHTML += `<tr class="chain-separator"><td colspan="8"></td></tr>`;
+              tbody.innerHTML += `<tr class="chain-separator"><td colspan="9"></td></tr>`;
             }
           });
         }
       }
 
       function toggleLock(id, isLocked) {
+        const pwd = sessionStorage.getItem("adminPwd") || "";
         fetch(`/api/documents/${id}/lock`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ lock: isLocked }),
+          body: JSON.stringify({ lock: isLocked, adminPassword: pwd }),
         })
           .then((res) => res.json())
           .then((data) => {
             if (data.success) loadDocuments();
+            else alert(data.error);
           });
       }
 
       function togglePaid(id, isPaid) {
+        const pwd = sessionStorage.getItem("adminPwd") || "";
         fetch(`/api/documents/${id}/paid`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ paid: isPaid }),
+          body: JSON.stringify({ paid: isPaid, adminPassword: pwd }),
         })
           .then((res) => res.json())
           .then((data) => {
             if (data.success) loadDocuments();
+            else alert(data.error);
           });
       }
 
@@ -574,21 +671,6 @@
               else alert(data.error);
             });
         }
-      }
-
-      function repairNumbering() {
-        const pwd = prompt("Zadajte heslo pre opravu číslovania:");
-        if (!pwd) return;
-        fetch("/api/repair-numbering", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ password: pwd }),
-        })
-          .then((res) => res.json())
-          .then((data) => {
-            if (data.success) alert(data.message);
-            else alert(data.error);
-          });
       }
     </script>
   </body>
