@@ -25,14 +25,26 @@ app.use(express.static(path.join(__dirname, "public")));
 
 // --- AUTENTIFIKÁCIA ---
 app.post("/api/auth/login", (req, res) => {
-  const { password } = req.body;
+  const { username, password } = req.body;
 
-  if (password === process.env.ADMIN_PASSWORD) {
+  if (!username) {
+    return res
+      .status(401)
+      .json({ success: false, message: "Zadajte používateľské meno." });
+  }
+
+  // 1. Kontrola Admina (kontroluje sa voči ADMIN_USERNAME a ADMIN_PASSWORD v .env)
+  const adminUser = process.env.ADMIN_USERNAME || "admin";
+  if (
+    username.toLowerCase() === adminUser.toLowerCase() &&
+    password === process.env.ADMIN_PASSWORD
+  ) {
     req.session.loggedIn = true;
     req.session.user = { name: "Administrátor", isAdmin: true };
     return res.json({ success: true, user: req.session.user });
   }
 
+  // 2. Kontrola bežných používateľov
   const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
   const userSettings = settings.users || {};
   const userKeys = Object.keys(process.env).filter(
@@ -42,19 +54,37 @@ app.post("/api/auth/login", (req, res) => {
   for (const key of userKeys) {
     if (process.env[key] === password) {
       const userKey = key.replace("_PASSWORD", "");
-      const userInfo = userSettings[userKey] || { name: userKey, nickname: "" };
-      req.session.loggedIn = true;
-      req.session.user = {
-        name: userInfo.name,
-        nickname: userInfo.nickname,
-        isAdmin: false,
-        key: userKey,
-      };
-      return res.json({ success: true, user: req.session.user });
+      const userInfo = userSettings[userKey] || {};
+
+      const validUsernames = [
+        userInfo.nickname ? userInfo.nickname.toLowerCase() : "",
+        userInfo.name ? userInfo.name.toLowerCase() : "",
+        userKey.toLowerCase(),
+      ].filter(Boolean);
+
+      if (validUsernames.includes(username.toLowerCase())) {
+        req.session.loggedIn = true;
+        req.session.user = {
+          name: userInfo.name || userKey,
+          nickname: userInfo.nickname || "",
+          isAdmin: false,
+          key: userKey,
+        };
+        return res.json({ success: true, user: req.session.user });
+      } else {
+        return res
+          .status(401)
+          .json({
+            success: false,
+            message: "Heslo je správne, ale používateľské meno nesedí.",
+          });
+      }
     }
   }
 
-  res.status(401).json({ success: false, message: "Nesprávne heslo" });
+  res
+    .status(401)
+    .json({ success: false, message: "Nesprávne prihlasovacie údaje." });
 });
 
 app.get("/api/auth/status", (req, res) => {
@@ -64,7 +94,6 @@ app.get("/api/auth/status", (req, res) => {
   });
 });
 
-// NOVÉ: Overenie admin hesla pre odomykanie
 app.post("/api/auth/verify-admin", (req, res) => {
   const { password } = req.body;
   if (password === process.env.ADMIN_PASSWORD) {
@@ -85,6 +114,11 @@ app.use("/api", (req, res, next) => {
   } else {
     res.status(401).json({ error: "Neautorizovaný prístup" });
   }
+});
+
+// Získanie admin usera pre nastavenia (aby sme ho mohli zakázať)
+app.get("/api/system/admin-username", (req, res) => {
+  res.json({ adminUsername: process.env.ADMIN_USERNAME || "admin" });
 });
 
 app.get("/api/system/users", (req, res) => {
@@ -117,9 +151,32 @@ if (!fs.existsSync(settingsPath))
 app.get("/api/settings", (req, res) =>
   res.json(JSON.parse(fs.readFileSync(settingsPath, "utf8"))),
 );
+
 app.post("/api/settings", (req, res) => {
-  fs.writeFileSync(settingsPath, JSON.stringify(req.body, null, 2));
-  res.json({ success: true });
+  try {
+    const newSettings = req.body;
+    const adminUser = (process.env.ADMIN_USERNAME || "admin").toLowerCase();
+
+    // Validácia: Zabránime použitiu admin mena ako prezývky bežného užívateľa
+    if (newSettings.users) {
+      for (const key in newSettings.users) {
+        const nick = (newSettings.users[key].nickname || "").toLowerCase();
+        const name = (newSettings.users[key].name || "").toLowerCase();
+        if (nick === adminUser || name === adminUser) {
+          return res
+            .status(400)
+            .json({
+              error: `Meno alebo prezývka "${adminUser}" je vyhradená pre administrátora.`,
+            });
+        }
+      }
+    }
+
+    fs.writeFileSync(settingsPath, JSON.stringify(newSettings, null, 2));
+    res.json({ success: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 app.get("/api/company-api/:companyId", (req, res) => {
@@ -130,32 +187,18 @@ app.get("/api/company-api/:companyId", (req, res) => {
   const globalUrl = process.env.FAKTURUJ_API_URL;
   const globalKey = process.env.FAKTURUJ_API_KEY;
 
-  // Pomocná funkcia na rozpoznanie "vypnutého" API
   const isDisabled = (val) => val === "none" || val === "disabled";
 
-  // 1. Ak firma má explicitne "none", API sa úplne vypne
   if (isDisabled(specificUrl) || isDisabled(specificKey)) {
     return res.json({ apiKey: null, apiUrl: null });
   }
-
-  // 2. Ak firma má vlastné (nenulové) nastavenia, použijeme ich
   if (specificUrl && specificKey) {
-    return res.json({
-      apiKey: specificKey,
-      apiUrl: specificUrl,
-    });
+    return res.json({ apiKey: specificKey, apiUrl: specificUrl });
   }
-
-  // 3. Fallback na globálne - ak sú aj tie "none", API sa vypne
   if (isDisabled(globalUrl) || isDisabled(globalKey)) {
     return res.json({ apiKey: null, apiUrl: null });
   }
-
-  // 4. Inak použijeme globálne nastavenia
-  res.json({
-    apiKey: globalKey || null,
-    apiUrl: globalUrl || null,
-  });
+  res.json({ apiKey: globalKey || null, apiUrl: globalUrl || null });
 });
 
 app.get("/api/items", (req, res) => {

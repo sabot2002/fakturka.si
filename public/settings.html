@@ -331,7 +331,7 @@
                 <div class="user-row">
                   <span>${key}</span>
                   <input type="text" id="userName_${key}" placeholder="Meno a Priezvisko" value="${uSet.name}" style="flex:2;">
-                  <input type="text" id="userNick_${key}" placeholder="Prezývka (skratka)" value="${uSet.nickname}" style="flex:1;">
+                  <input type="text" id="userNick_${key}" placeholder="Prezývka (na prihlásenie)" value="${uSet.nickname}" style="flex:1;">
                 </div>
               `;
             });
@@ -444,6 +444,8 @@
               if (data.success) {
                 alert("Nastavenia boli uložené!");
                 window.location.reload();
+              } else {
+                alert("Chyba: " + data.error);
               }
             });
         });
