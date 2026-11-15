@@ -352,6 +352,9 @@ async function saveQuotation(isCopy = false) {
   const clSnapshot = allClients.find((c) => String(c.id) === String(clientId));
 
   const documentData = {
+    createdBy:
+      (await fetch("/api/auth/status").then((r) => r.json())).user?.name ||
+      "Neznámy",
     issueDate: document.getElementById("issueDate").value,
     deliveryDate: document.getElementById("deliveryDate").value,
     validUntil: document.getElementById("validUntil").value,

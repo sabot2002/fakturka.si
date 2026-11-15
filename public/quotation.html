@@ -105,12 +105,11 @@
         }
 
         /* OPRAVA PÄTIČKY: Fixné umiestnenie na spodku stránky */
-        #p-invoice-footer {
+        .print-footer-block {
           position: absolute;
           bottom: 0;
           left: 0;
           width: 100%;
-          margin-top: 0;
         }
 
         #printSection .invoice-details-table {
@@ -523,15 +522,17 @@
         </div>
       </div>
 
-      <!-- Pätička mimo print-bottom-block, aby sa mohla absolútne umiestniť na spodok -->
-      <div
-        id="p-invoice-footer"
-        style="font-size: 11px; line-height: 1.5; text-align: left"
-      ></div>
-      <div
-        style="margin-top: 5px; font-size: 11px; line-height: 1.5"
-        id="p-custom-text"
-      ></div>
+      <!-- Pätička a vlastný text sú v novom absolútnom bloku -->
+      <div class="print-footer-block">
+        <div
+          id="p-invoice-footer"
+          style="font-size: 11px; line-height: 1.5; text-align: left"
+        ></div>
+        <div
+          style="margin-top: 5px; font-size: 11px; line-height: 1.5"
+          id="p-custom-text"
+        ></div>
+      </div>
     </div>
 
     <!-- WEBOVÝ EDITOR (rovnaký ako predtým) -->

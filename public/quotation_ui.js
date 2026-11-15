@@ -330,6 +330,8 @@ function preparePrint() {
     rawDeliveryDate,
     dateFormat,
   );
+
+  // OPRAVA: Dátum platnosti pre CP
   document.getElementById("p-date-issue-cp").textContent = formatDate(
     rawIssueDate,
     dateFormat,
@@ -343,7 +345,14 @@ function preparePrint() {
   let company =
     currentCompanySnapshot ||
     allCompanies.find((c) => String(c.id) === String(cId));
+
   if (company) {
+    // OPRAVA: Načítame nastavenia pre konkrétnu firmu
+    const cSet =
+      appSettings.perCompany && appSettings.perCompany[company.id]
+        ? appSettings.perCompany[company.id]
+        : appSettings; // Fallback na globálne, ak firma nemá vlastné
+
     document.getElementById("p-company-name").textContent = company.name || "";
     document.getElementById("p-company-address").textContent =
       company.address || "";
@@ -377,17 +386,19 @@ function preparePrint() {
       company.bankConnection || "";
     document.getElementById("p-iban").textContent = company.iban || "";
 
+    // OPRAVA: Použijeme cSet (špecifické nastavenia firmy)
     document.getElementById("p-contact-person").textContent =
-      appSettings.cpContactPerson || "Meno osoby";
+      cSet.cpContactPerson || "";
     document.getElementById("p-contact-phone").textContent =
-      appSettings.cpContactPhone || "+421 ...";
+      cSet.cpContactPhone || "";
     document.getElementById("p-contact-email").textContent =
-      appSettings.cpContactEmail || "email@firma.sk";
+      cSet.cpContactEmail || "";
 
     let paymentMethod =
       docType === "CP"
-        ? appSettings.cpPaymentMethod || "Prevodom"
-        : appSettings.faPaymentMethod || "Prevodom";
+        ? cSet.cpPaymentMethod || "Prevodom"
+        : cSet.faPaymentMethod || "Prevodom";
+
     document.getElementById("p-payment-method-cp").textContent = paymentMethod;
     document.getElementById("p-payment-method-2").textContent = paymentMethod;
 
@@ -405,8 +416,15 @@ function preparePrint() {
     document.getElementById("invoice-final-recipient-block").style.display =
       "none";
     document.getElementById("invoice-bank-block").style.display = "none";
+
+    // OPRAVA: Použijeme vlastný text z nastavení firmy
+    const cSet =
+      appSettings.perCompany && appSettings.perCompany[cId]
+        ? appSettings.perCompany[cId]
+        : {};
     document.getElementById("p-invoice-footer").textContent = "";
     document.getElementById("p-custom-text").textContent =
+      cSet.customText ||
       customTextGlobal ||
       "Cena môže byť upravená podľa skutočne vykonaných prác alebo zmeny rozsahu.\nPonuka vychádza z podkladov poskytnutých zákazníkom.";
   } else {
@@ -422,16 +440,21 @@ function preparePrint() {
     }
 
     document.getElementById("invoice-bank-block").style.display = "block";
+
+    // OPRAVA: Použijeme pätičku z nastavení firmy
+    const cSet =
+      appSettings.perCompany && appSettings.perCompany[cId]
+        ? appSettings.perCompany[cId]
+        : {};
     document.getElementById("p-invoice-footer").textContent =
-      appSettings.invoiceFooterText || "Faktúra slúži zároveň ako dodací list";
+      cSet.invoiceFooterText || "Faktúra slúži zároveň ako dodací list";
     document.getElementById("p-custom-text").textContent = "";
 
     let vs = currentSavedId
       ? getDisplayId(currentSavedId).replace(/[^0-9]/g, "")
       : "0";
     document.getElementById("p-vs").textContent = vs;
-    document.getElementById("p-ks").textContent =
-      appSettings.constantSymbol || "0008";
+    document.getElementById("p-ks").textContent = cSet.constantSymbol || "0008";
   }
 
   const clId = document.getElementById("clientSelect").value;

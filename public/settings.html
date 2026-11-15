@@ -12,7 +12,7 @@
         padding: 20px;
       }
       .content {
-        max-width: 700px;
+        max-width: 800px;
         background: white;
         padding: 30px;
         border-radius: 8px;
@@ -39,9 +39,7 @@
         color: #555;
         font-size: 14px;
       }
-      .form-group input[type="text"],
-      .form-group input[type="number"],
-      .form-group input[type="color"],
+      .form-group input,
       .form-group select,
       .form-group textarea {
         width: 100%;
@@ -50,10 +48,6 @@
         border-radius: 4px;
         box-sizing: border-box;
         font-family: inherit;
-      }
-      .form-group textarea {
-        height: 80px;
-        resize: vertical;
       }
       .form-row {
         display: flex;
@@ -95,17 +89,27 @@
         width: 100%;
         margin-top: 20px;
       }
-      .btn:hover {
-        opacity: 0.9;
-      }
-
-      /* Štýl pre výber firmy */
       .company-selector-box {
         background: #eef2f5;
         padding: 15px;
         border-radius: 6px;
         margin-bottom: 25px;
         border: 1px solid #dce4ec;
+      }
+      .user-row {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        margin-bottom: 10px;
+        background: #f8f9fa;
+        padding: 10px;
+        border-radius: 4px;
+        border: 1px solid #ddd;
+      }
+      .user-row span {
+        font-weight: bold;
+        min-width: 80px;
+        color: #0056b3;
       }
     </style>
   </head>
@@ -115,13 +119,6 @@
       <div class="top-nav-links">
         <a href="/dashboard.html">Dashboard</a>
         <a href="/settings.html">Nastavenia</a>
-        <div class="nav-dropdown">
-          <a href="#" class="nav-dropdown-btn">Správa ▼</a>
-          <div class="nav-dropdown-content">
-            <a href="/clients.html" target="_blank">Zákazníci</a>
-            <a href="/companies.html" target="_blank">Moje firmy</a>
-          </div>
-        </div>
         <a href="/index.html" onclick="localStorage.clear()">Odhlásiť sa</a>
       </div>
     </div>
@@ -137,7 +134,7 @@
             margin-bottom: 10px;
             display: block;
           "
-          >Vyberte firmu, ktorej nastavenia chcete upraviť:</label
+          >Vyberte firmu pre úpravu špecifických nastavení:</label
         >
         <select
           id="settingsCompanySelector"
@@ -154,22 +151,10 @@
       </div>
 
       <form id="settingsForm">
-        <h3>Globálne nastavenia (platia pre celý systém)</h3>
-        <div class="form-group">
-          <label>Predvolená dodávateľská firma</label>
-          <select id="defaultCompanyId">
-            <option value="">-- Žiadna --</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label>Aktívna firma (pre nové doklady)</label>
-          <select id="activeCompanyId">
-            <option value="">-- Žiadna --</option>
-          </select>
-        </div>
+        <h3>Globálne nastavenia</h3>
         <div class="form-row">
           <div class="form-group">
-            <label>Farba horného panela (Firma, Nastavenia...)</label>
+            <label>Farba horného panela</label>
             <input
               type="color"
               id="topBarColor"
@@ -178,72 +163,109 @@
             />
           </div>
           <div class="form-group">
-            <label>Automatické odhlásenie Administrátora (v sekundách)</label>
+            <label>Automatické odhlásenie Administrátora (s)</label>
             <input type="number" id="adminTimeout" value="60" />
           </div>
         </div>
-        <div class="checkbox-group">
-          <input type="checkbox" id="testMode" checked />
-          <label for="testMode">Testovací režim (blokuje API)</label>
+
+        <h3>Farby čísel dokumentov</h3>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Farba CP (Cenová ponuka)</label>
+            <input
+              type="color"
+              id="docColorCP"
+              value="#28a745"
+              style="height: 45px; padding: 5px"
+            />
+          </div>
+          <div class="form-group">
+            <label>Farba ZP (Zálohová faktúra)</label>
+            <input
+              type="color"
+              id="docColorZP"
+              value="#0056b3"
+              style="height: 45px; padding: 5px"
+            />
+          </div>
+          <div class="form-group">
+            <label>Farba PP (Vyúčtovacia faktúra)</label>
+            <input
+              type="color"
+              id="docColorPP"
+              value="#dc3545"
+              style="height: 45px; padding: 5px"
+            />
+          </div>
         </div>
+
+        <h3>Používatelia (USER_1, USER_2...)</h3>
+        <div id="usersContainer"></div>
 
         <h3 id="specificSettingsTitle" style="color: #0056b3">
           Nastavenia pre vybranú firmu
         </h3>
 
+        <div class="form-group">
+          <label>Názov XLSX súboru s položkami (napr. sklad_vertis.xlsx)</label>
+          <input
+            type="text"
+            id="itemsFileName"
+            value="sablona-sklad.xlsx"
+            placeholder="sablona-sklad.xlsx"
+          />
+        </div>
+
         <div id="companySpecificFields">
           <div class="form-row">
             <div class="form-group">
-              <label>Vystavila a vybavuje (Meno)</label>
-              <input type="text" id="cpContactPerson" />
+              <label>Kontaktná osoba</label
+              ><input type="text" id="cpContactPerson" />
             </div>
             <div class="form-group">
-              <label>Telefón</label>
-              <input type="text" id="cpContactPhone" />
+              <label>Telefón</label><input type="text" id="cpContactPhone" />
             </div>
             <div class="form-group">
-              <label>E-mail</label>
-              <input type="text" id="cpContactEmail" />
+              <label>E-mail</label><input type="text" id="cpContactEmail" />
             </div>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label>Spôsob platby</label>
-              <input type="text" id="cpPaymentMethod" />
+              <label>Spôsob platby (CP)</label
+              ><input type="text" id="cpPaymentMethod" />
             </div>
             <div class="form-group">
-              <label>Platnosť ponuky (dni)</label>
-              <input type="number" id="cpValidityDays" value="15" />
+              <label>Platnosť CP (dni)</label
+              ><input type="number" id="cpValidityDays" value="15" />
             </div>
             <div class="form-group">
-              <label>Formát dátumu</label>
-              <input type="text" id="dateFormat" value="DD.MM.YYYY" />
+              <label>Formát dátumu</label
+              ><input type="text" id="dateFormat" value="DD.MM.YYYY" />
             </div>
           </div>
           <div class="form-group">
-            <label>Vlastný text na konci ponuky</label>
-            <textarea id="customText"></textarea>
+            <label>Vlastný text na konci ponuky</label
+            ><textarea id="customText"></textarea>
           </div>
 
-          <h3>Nastavenia pre Faktúru (vybranej firmy)</h3>
           <div class="form-row">
             <div class="form-group">
-              <label>Spôsob platby</label>
-              <input type="text" id="faPaymentMethod" />
+              <label>Spôsob platby (Faktúra)</label
+              ><input type="text" id="faPaymentMethod" />
             </div>
             <div class="form-group">
-              <label>Splatnosť faktúry (dni)</label>
-              <input type="number" id="faDueDays" value="15" />
+              <label>Splatnosť faktúry (dni)</label
+              ><input type="number" id="faDueDays" value="15" />
             </div>
           </div>
           <div class="form-row">
             <div class="form-group">
-              <label>Konštantný symbol</label>
-              <input type="text" id="constantSymbol" value="0008" />
+              <label>Konštantný symbol</label
+              ><input type="text" id="constantSymbol" value="0008" />
             </div>
             <div class="form-group">
-              <label>Pätička faktúry</label>
-              <input
+              <label>Pätička faktúry</label
+              ><input
                 type="text"
                 id="invoiceFooterText"
                 value="Faktúra slúži zároveň ako dodací list"
@@ -260,44 +282,61 @@
     <script>
       let globalSettings = {};
       let allCompanies = [];
+      let availableUserKeys = [];
 
       window.onload = () => {
         Promise.all([
           fetch("/api/companies").then((res) => res.json()),
           fetch("/api/settings").then((res) => res.json()),
-        ]).then(([companies, settings]) => {
+          fetch("/api/system/users").then((res) => res.json()),
+        ]).then(([companies, settings, userKeys]) => {
           allCompanies = companies;
           globalSettings = settings;
+          availableUserKeys = userKeys;
 
-          // Naplnenie selectov pre globálne nastavenia
-          const defSelect = document.getElementById("defaultCompanyId");
-          const actSelect = document.getElementById("activeCompanyId");
           const settingsSelector = document.getElementById(
             "settingsCompanySelector",
           );
-
           companies.forEach((c) => {
-            defSelect.innerHTML += `<option value="${c.id}">${c.name}</option>`;
-            actSelect.innerHTML += `<option value="${c.id}">${c.name}</option>`;
             settingsSelector.innerHTML += `<option value="${c.id}">${c.name}</option>`;
           });
 
-          // Nastavenie globálnych hodnôt
-          defSelect.value = settings.defaultCompanyId || "";
-          actSelect.value = settings.activeCompanyId || "";
           document.getElementById("topBarColor").value =
             settings.topBarColor || "#2c3e50";
           document.getElementById("adminTimeout").value =
             settings.adminTimeout || 60;
-          document.getElementById("testMode").checked =
-            settings.testMode !== false;
+          document.getElementById("docColorCP").value =
+            settings.docColorCP || "#28a745";
+          document.getElementById("docColorZP").value =
+            settings.docColorZP || "#0056b3";
+          document.getElementById("docColorPP").value =
+            settings.docColorPP || "#dc3545";
 
-          if (settings.topBarColor) {
+          if (settings.topBarColor)
             document.getElementById("mainTopNav").style.backgroundColor =
               settings.topBarColor;
+
+          // Generovanie polí pre používateľov
+          const usersContainer = document.getElementById("usersContainer");
+          if (availableUserKeys.length === 0) {
+            usersContainer.innerHTML =
+              "<p>V .env súbore nie sú definovaní žiadni používatelia (USER_X_PASSWORD).</p>";
+          } else {
+            availableUserKeys.forEach((key) => {
+              const uSet =
+                settings.users && settings.users[key]
+                  ? settings.users[key]
+                  : { name: "", nickname: "" };
+              usersContainer.innerHTML += `
+                <div class="user-row">
+                  <span>${key}</span>
+                  <input type="text" id="userName_${key}" placeholder="Meno a Priezvisko" value="${uSet.name}" style="flex:2;">
+                  <input type="text" id="userNick_${key}" placeholder="Prezývka (skratka)" value="${uSet.nickname}" style="flex:1;">
+                </div>
+              `;
+            });
           }
 
-          // Predvolene vyberieme prvú firmu na úpravu
           if (companies.length > 0) {
             settingsSelector.value = companies[0].id;
             loadCompanySpecificSettings(companies[0].id);
@@ -305,7 +344,6 @@
         });
       };
 
-      // Funkcia na načítanie nastavení pre konkrétnu firmu
       function loadCompanySpecificSettings(companyId) {
         const comp = allCompanies.find(
           (c) => String(c.id) === String(companyId),
@@ -314,12 +352,13 @@
           ? `Nastavenia pre firmu: ${comp.name}`
           : "Nastavenia pre vybranú firmu";
 
-        // Ak firma nemá vlastné nastavenia, použijeme prázdne hodnoty (alebo globálne)
         const cSet =
           globalSettings.perCompany && globalSettings.perCompany[companyId]
             ? globalSettings.perCompany[companyId]
             : {};
 
+        document.getElementById("itemsFileName").value =
+          cSet.itemsFileName || "sablona-sklad.xlsx";
         document.getElementById("cpContactPerson").value =
           cSet.cpContactPerson || "";
         document.getElementById("cpContactPhone").value =
@@ -333,7 +372,6 @@
         document.getElementById("dateFormat").value =
           cSet.dateFormat || "DD.MM.YYYY";
         document.getElementById("customText").value = cSet.customText || "";
-
         document.getElementById("faPaymentMethod").value =
           cSet.faPaymentMethod || "Prevodom";
         document.getElementById("faDueDays").value = cSet.faDueDays || 15;
@@ -343,43 +381,35 @@
           cSet.invoiceFooterText || "Faktúra slúži zároveň ako dodací list";
       }
 
-      // Zmena firmy v selektore
       document
         .getElementById("settingsCompanySelector")
         .addEventListener("change", (e) => {
           loadCompanySpecificSettings(e.target.value);
         });
 
-      // Uloženie formulára
       document
         .getElementById("settingsForm")
         .addEventListener("submit", (e) => {
           e.preventDefault();
-
           const selectedCompanyId = document.getElementById(
             "settingsCompanySelector",
           ).value;
-          if (!selectedCompanyId) {
-            alert("Najprv vyberte firmu, ktorej nastavenia chcete uložiť.");
-            return;
-          }
+          if (!selectedCompanyId) return alert("Najprv vyberte firmu.");
 
-          // Aktualizujeme globálne nastavenia
-          globalSettings.defaultCompanyId =
-            document.getElementById("defaultCompanyId").value;
-          globalSettings.activeCompanyId =
-            document.getElementById("activeCompanyId").value;
           globalSettings.topBarColor =
             document.getElementById("topBarColor").value;
           globalSettings.adminTimeout =
             parseInt(document.getElementById("adminTimeout").value) || 60;
-          globalSettings.testMode = document.getElementById("testMode").checked;
+          globalSettings.docColorCP =
+            document.getElementById("docColorCP").value;
+          globalSettings.docColorZP =
+            document.getElementById("docColorZP").value;
+          globalSettings.docColorPP =
+            document.getElementById("docColorPP").value;
 
-          // Inicializujeme perCompany, ak neexistuje
           if (!globalSettings.perCompany) globalSettings.perCompany = {};
-
-          // Uložíme špecifické nastavenia pre vybranú firmu
           globalSettings.perCompany[selectedCompanyId] = {
+            itemsFileName: document.getElementById("itemsFileName").value,
             cpContactPerson: document.getElementById("cpContactPerson").value,
             cpContactPhone: document.getElementById("cpContactPhone").value,
             cpContactEmail: document.getElementById("cpContactEmail").value,
@@ -395,6 +425,14 @@
             invoiceFooterText:
               document.getElementById("invoiceFooterText").value,
           };
+
+          if (!globalSettings.users) globalSettings.users = {};
+          availableUserKeys.forEach((key) => {
+            globalSettings.users[key] = {
+              name: document.getElementById(`userName_${key}`).value,
+              nickname: document.getElementById(`userNick_${key}`).value,
+            };
+          });
 
           fetch("/api/settings", {
             method: "POST",

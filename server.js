@@ -5,7 +5,6 @@ const path = require("path");
 const fs = require("fs");
 const xlsx = require("xlsx");
 const { XMLBuilder, XMLParser } = require("fast-xml-parser");
-const axios = require("axios");
 
 const app = express();
 const PORT = process.env.PORT || 8080;
@@ -24,83 +23,93 @@ app.use(
 
 app.use(express.static(path.join(__dirname, "public")));
 
-// 1. ÚPRAVA: Prihlásenie viacerých používateľov z .env
+// --- AUTENTIFIKÁCIA ---
 app.post("/api/auth/login", (req, res) => {
   const { password } = req.body;
 
-  // Nájdeme všetky heslá začínajúce na USER_
-  const validPasswords = Object.keys(process.env)
-    .filter((key) => key.startsWith("USER_") && key.endsWith("_PASSWORD"))
-    .map((key) => process.env[key]);
-
-  // Pridáme aj staré APP_PASSWORD pre spätnú kompatibilitu, ak existuje
-  if (process.env.APP_PASSWORD) validPasswords.push(process.env.APP_PASSWORD);
-
-  if (validPasswords.includes(password)) {
+  if (password === process.env.ADMIN_PASSWORD) {
     req.session.loggedIn = true;
-    res.json({ success: true });
-  } else {
-    res.status(401).json({ success: false, message: "Nesprávne heslo" });
+    req.session.user = { name: "Administrátor", isAdmin: true };
+    return res.json({ success: true, user: req.session.user });
   }
+
+  const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+  const userSettings = settings.users || {};
+  const userKeys = Object.keys(process.env).filter(
+    (k) => k.startsWith("USER_") && k.endsWith("_PASSWORD"),
+  );
+
+  for (const key of userKeys) {
+    if (process.env[key] === password) {
+      const userKey = key.replace("_PASSWORD", "");
+      const userInfo = userSettings[userKey] || { name: userKey, nickname: "" };
+      req.session.loggedIn = true;
+      req.session.user = {
+        name: userInfo.name,
+        nickname: userInfo.nickname,
+        isAdmin: false,
+        key: userKey,
+      };
+      return res.json({ success: true, user: req.session.user });
+    }
+  }
+
+  res.status(401).json({ success: false, message: "Nesprávne heslo" });
 });
 
-app.get("/api/auth/status", (req, res) =>
-  res.json({ loggedIn: !!req.session.loggedIn }),
-);
+app.get("/api/auth/status", (req, res) => {
+  res.json({
+    loggedIn: !!req.session.loggedIn,
+    user: req.session.user || null,
+  });
+});
+
+// NOVÉ: Overenie admin hesla pre odomykanie
+app.post("/api/auth/verify-admin", (req, res) => {
+  const { password } = req.body;
+  if (password === process.env.ADMIN_PASSWORD) {
+    res.json({ success: true });
+  } else {
+    res.status(401).json({ success: false, message: "Nesprávne admin heslo." });
+  }
+});
 
 app.use("/api", (req, res, next) => {
   if (
     req.session.loggedIn ||
     req.path === "/auth/login" ||
-    req.path === "/auth/status"
-  )
+    req.path === "/auth/status" ||
+    req.path === "/auth/verify-admin"
+  ) {
     next();
-  else res.status(401).json({ error: "Neautorizovaný prístup" });
-});
-
-// NOVÉ: Endpoint na získanie API kľúča a URL pre konkrétnu firmu
-app.get("/api/company-api/:companyId", (req, res) => {
-  const companyId = req.params.companyId;
-
-  // 1. Skúsime nájsť špecifický kľúč pre firmu. Ak neexistuje, použijeme globálny.
-  const apiKey =
-    process.env[`API_KEY_COMPANY_${companyId}`] ||
-    process.env.FAKTURUJ_API_KEY ||
-    null;
-
-  // 2. Skúsime nájsť špecifickú URL pre firmu. Ak neexistuje, použijeme globálnu.
-  const apiUrl =
-    process.env[`API_URL_COMPANY_${companyId}`] ||
-    process.env.FAKTURUJ_API_URL ||
-    "https://api.fakturuj.si/api/v2";
-
-  res.json({ apiKey, apiUrl });
-});
-
-app.get("/api/items", (req, res) => {
-  try {
-    const filePath = path.join(__dirname, "sablona-sklad.xlsx");
-    if (!fs.existsSync(filePath)) throw new Error("Súbor sa nenašiel!");
-    const workbook = xlsx.readFile(filePath);
-    const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-    res.json(xlsx.utils.sheet_to_json(worksheet));
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+  } else {
+    res.status(401).json({ error: "Neautorizovaný prístup" });
   }
+});
+
+app.get("/api/system/users", (req, res) => {
+  const keys = Object.keys(process.env).filter(
+    (k) => k.startsWith("USER_") && k.endsWith("_PASSWORD"),
+  );
+  const users = keys.map((k) => k.replace("_PASSWORD", ""));
+  res.json(users);
 });
 
 const dataDir = path.join(__dirname, "data");
 const settingsPath = path.join(dataDir, "settings.json");
 if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir);
 
-// 2. ÚPRAVA: Globálne nastavenia + štruktúra pre nastavenia firiem
 const defaultSettings = {
   defaultCompanyId: "",
   activeCompanyId: "",
   topBarColor: "#2c3e50",
   adminTimeout: 60,
   testMode: true,
-  perCompany: {}, // Tu sa budú ukladať nastavenia pre jednotlivé firmy
+  docColorCP: "#28a745",
+  docColorZP: "#0056b3",
+  docColorPP: "#dc3545",
+  perCompany: {},
+  users: {},
 };
 if (!fs.existsSync(settingsPath))
   fs.writeFileSync(settingsPath, JSON.stringify(defaultSettings, null, 2));
@@ -113,6 +122,56 @@ app.post("/api/settings", (req, res) => {
   res.json({ success: true });
 });
 
+app.get("/api/company-api/:companyId", (req, res) => {
+  const companyId = req.params.companyId;
+
+  const specificUrl = process.env[`API_URL_COMPANY_${companyId}`];
+  const specificKey = process.env[`API_KEY_COMPANY_${companyId}`];
+  const globalUrl = process.env.FAKTURUJ_API_URL;
+  const globalKey = process.env.FAKTURUJ_API_KEY;
+
+  // Pomocná funkcia na rozpoznanie "vypnutého" API
+  const isDisabled = (val) => val === "none" || val === "disabled";
+
+  // 1. Ak firma má explicitne "none", API sa úplne vypne
+  if (isDisabled(specificUrl) || isDisabled(specificKey)) {
+    return res.json({ apiKey: null, apiUrl: null });
+  }
+
+  // 2. Ak firma má vlastné (nenulové) nastavenia, použijeme ich
+  if (specificUrl && specificKey) {
+    return res.json({
+      apiKey: specificKey,
+      apiUrl: specificUrl,
+    });
+  }
+
+  // 3. Fallback na globálne - ak sú aj tie "none", API sa vypne
+  if (isDisabled(globalUrl) || isDisabled(globalKey)) {
+    return res.json({ apiKey: null, apiUrl: null });
+  }
+
+  // 4. Inak použijeme globálne nastavenia
+  res.json({
+    apiKey: globalKey || null,
+    apiUrl: globalUrl || null,
+  });
+});
+
+app.get("/api/items", (req, res) => {
+  try {
+    const fileName = req.query.fileName || "sablona-sklad.xlsx";
+    const filePath = path.join(__dirname, fileName);
+    if (!fs.existsSync(filePath))
+      throw new Error(`Súbor s položkami "${fileName}" sa nenašiel.`);
+    const workbook = xlsx.readFile(filePath);
+    const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+    res.json(xlsx.utils.sheet_to_json(worksheet));
+  } catch (error) {
+    res.status(404).json({ error: error.message });
+  }
+});
+
 const clientsPath = path.join(dataDir, "clients.json");
 const companiesPath = path.join(dataDir, "companies.json");
 if (!fs.existsSync(clientsPath)) fs.writeFileSync(clientsPath, "[]");
@@ -123,25 +182,21 @@ app.get("/api/clients", (req, res) =>
 );
 app.post("/api/clients", (req, res) => {
   const clients = JSON.parse(fs.readFileSync(clientsPath, "utf8"));
-  const newClient = req.body;
-  newClient.id = Date.now().toString();
-  clients.push(newClient);
+  req.body.id = Date.now().toString();
+  clients.push(req.body);
   fs.writeFileSync(clientsPath, JSON.stringify(clients, null, 2));
-  res.json({ success: true, client: newClient });
+  res.json({ success: true, client: req.body });
 });
 app.put("/api/clients/:id", (req, res) => {
-  try {
-    let clients = JSON.parse(fs.readFileSync(clientsPath, "utf8"));
-    const index = clients.findIndex(
-      (c) => String(c.id) === String(req.params.id),
-    );
-    if (index === -1) return res.status(404).json({ error: "Nenájdené" });
+  let clients = JSON.parse(fs.readFileSync(clientsPath, "utf8"));
+  const index = clients.findIndex(
+    (c) => String(c.id) === String(req.params.id),
+  );
+  if (index !== -1) {
     clients[index] = { ...clients[index], ...req.body };
     fs.writeFileSync(clientsPath, JSON.stringify(clients, null, 2));
     res.json({ success: true });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
+  } else res.status(404).json({ error: "Nenájdené" });
 });
 
 app.get("/api/companies", (req, res) =>
@@ -149,25 +204,21 @@ app.get("/api/companies", (req, res) =>
 );
 app.post("/api/companies", (req, res) => {
   const companies = JSON.parse(fs.readFileSync(companiesPath, "utf8"));
-  const newCompany = req.body;
-  newCompany.id = Date.now().toString();
-  companies.push(newCompany);
+  req.body.id = Date.now().toString();
+  companies.push(req.body);
   fs.writeFileSync(companiesPath, JSON.stringify(companies, null, 2));
-  res.json({ success: true, company: newCompany });
+  res.json({ success: true, company: req.body });
 });
 app.put("/api/companies/:id", (req, res) => {
-  try {
-    let companies = JSON.parse(fs.readFileSync(companiesPath, "utf8"));
-    const index = companies.findIndex(
-      (c) => String(c.id) === String(req.params.id),
-    );
-    if (index === -1) return res.status(404).json({ error: "Nenájdené" });
+  let companies = JSON.parse(fs.readFileSync(companiesPath, "utf8"));
+  const index = companies.findIndex(
+    (c) => String(c.id) === String(req.params.id),
+  );
+  if (index !== -1) {
     companies[index] = { ...companies[index], ...req.body };
     fs.writeFileSync(companiesPath, JSON.stringify(companies, null, 2));
     res.json({ success: true });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
+  } else res.status(404).json({ error: "Nenájdené" });
 });
 
 const getFilePath = (id) => {
@@ -175,9 +226,7 @@ const getFilePath = (id) => {
   if (!fs.existsSync(docsDir)) return null;
   const files = fs.readdirSync(docsDir);
   let file = files.find((f) => f === `${id}.xml`);
-  if (!file) {
-    file = files.find((f) => f.endsWith(`_${id}.xml`));
-  }
+  if (!file) file = files.find((f) => f.endsWith(`_${id}.xml`));
   return file ? path.join(docsDir, file) : null;
 };
 
@@ -188,22 +237,17 @@ app.post("/api/save-document", (req, res) => {
     if (!fs.existsSync(docsDir)) fs.mkdirSync(docsDir);
 
     if (data.documentNumber) {
-      const documentNumber = data.documentNumber;
-      const filePath = getFilePath(documentNumber);
-
+      const filePath = getFilePath(data.documentNumber);
       if (!filePath)
         return res.status(404).json({ error: "Dokument sa nenašiel." });
-
       const parser = new XMLParser();
       const jsonObj = parser.parse(fs.readFileSync(filePath, "utf8"));
-
       if (
         jsonObj.document.isLocked === true ||
         jsonObj.document.isLocked === "true"
       ) {
         return res.status(403).json({ error: "Dokument je zamknutý." });
       }
-
       const xmlObj = {
         document: {
           ...jsonObj.document,
@@ -217,17 +261,14 @@ app.post("/api/save-document", (req, res) => {
       fs.writeFileSync(filePath, builder.build(xmlObj));
       return res.json({
         success: true,
-        documentNumber: documentNumber,
+        documentNumber: data.documentNumber,
         updated: true,
       });
     }
 
     const year = new Date().getFullYear().toString().slice(-2);
     const companyId = data.companyId;
-
-    let safeType = type;
-    if (type === "FA" || type === "VF") safeType = "PP";
-
+    let safeType = type === "FA" || type === "VF" ? "PP" : type;
     const files = fs.readdirSync(docsDir);
     let maxNum = 0;
     const prefix = `${year}${safeType}`;
@@ -235,10 +276,9 @@ app.post("/api/save-document", (req, res) => {
     files.forEach((file) => {
       if (file.endsWith(".xml")) {
         try {
-          const filePath = path.join(docsDir, file);
-          const parser = new XMLParser();
-          const jsonObj = parser.parse(fs.readFileSync(filePath, "utf8"));
-
+          const jsonObj = new XMLParser().parse(
+            fs.readFileSync(path.join(docsDir, file), "utf8"),
+          );
           if (
             jsonObj.document &&
             String(jsonObj.document.companyId) === String(companyId) &&
@@ -259,28 +299,29 @@ app.post("/api/save-document", (req, res) => {
     const seqNum = (maxNum + 1).toString().padStart(3, "0");
     const documentNumber = `${prefix}${seqNum}`;
 
-    let docTypeName = "Cenová ponuka";
-    if (safeType === "ZP") docTypeName = "Zálohová faktúra";
-    if (safeType === "PP") docTypeName = "Faktúra";
-    if (safeType === "OP") docTypeName = "Opravná faktúra";
-
     const xmlObj = {
       document: {
         number: documentNumber,
-        type: docTypeName,
+        type:
+          safeType === "CP"
+            ? "Cenová ponuka"
+            : safeType === "ZP"
+              ? "Zálohová faktúra"
+              : "Faktúra",
         date: new Date().toISOString(),
         isLocked: false,
+        createdBy: req.session.user ? req.session.user.name : "Neznámy",
         ...data,
       },
     };
 
     const builder = new XMLBuilder({ format: true });
-    const fileName = `${companyId}_${documentNumber}.xml`;
-    fs.writeFileSync(path.join(docsDir, fileName), builder.build(xmlObj));
-
+    fs.writeFileSync(
+      path.join(docsDir, `${companyId}_${documentNumber}.xml`),
+      builder.build(xmlObj),
+    );
     res.json({ success: true, documentNumber: documentNumber, updated: false });
   } catch (error) {
-    console.error(error);
     res.status(500).json({ error: "Nepodarilo sa uložiť dokument." });
   }
 });
@@ -294,11 +335,10 @@ app.get("/api/documents", (req, res) => {
     let documents = [];
 
     files.forEach((file) => {
-      const jsonObj = parser.parse(
+      const doc = parser.parse(
         fs.readFileSync(path.join(docsDir, file), "utf8"),
-      );
-      if (jsonObj.document) {
-        const doc = jsonObj.document;
+      ).document;
+      if (doc) {
         documents.push({
           number: doc.number,
           type: doc.type,
@@ -309,6 +349,7 @@ app.get("/api/documents", (req, res) => {
           isLocked: doc.isLocked === true || doc.isLocked === "true",
           isPaid: doc.isPaid === true || doc.isPaid === "true",
           parentDocument: doc.parentDocument || null,
+          createdBy: doc.createdBy || "Neznámy",
         });
       }
     });
@@ -324,15 +365,12 @@ app.get("/api/documents", (req, res) => {
 });
 
 app.get("/api/documents/:id", (req, res) => {
-  try {
-    const filePath = getFilePath(req.params.id);
-    if (!filePath) return res.status(404).json({ error: "Nenájdené" });
-    res.json(new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document);
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
+  const filePath = getFilePath(req.params.id);
+  if (!filePath) return res.status(404).json({ error: "Nenájdené" });
+  res.json(new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document);
 });
 
+// OPRAVA: Automatické zamknutie CP pri zaplatení ZP a dôsledná kontrola Admina
 app.post("/api/documents/:id/paid", (req, res) => {
   try {
     const filePath = getFilePath(req.params.id);
@@ -342,7 +380,10 @@ app.post("/api/documents/:id/paid", (req, res) => {
     const builder = new XMLBuilder({ format: true });
     const jsonObj = parser.parse(fs.readFileSync(filePath, "utf8"));
 
-    const isAdmin = req.body.adminPassword === process.env.ADMIN_PASSWORD;
+    // Admin môže byť buď prihlásený priamo, alebo zadať heslo
+    const isAdmin =
+      (req.session.user && req.session.user.isAdmin) ||
+      req.body.adminPassword === process.env.ADMIN_PASSWORD;
 
     if (
       !isAdmin &&
@@ -357,8 +398,22 @@ app.post("/api/documents/:id/paid", (req, res) => {
     }
 
     jsonObj.document.isPaid = req.body.paid;
+
     if (req.body.paid === true || req.body.paid === "true") {
       jsonObj.document.isLocked = true;
+
+      // NOVÉ: Ak je to ZP, zamkneme aj jej rodičovskú CP
+      if (
+        jsonObj.document.number.includes("ZP") &&
+        jsonObj.document.parentDocument
+      ) {
+        const parentPath = getFilePath(jsonObj.document.parentDocument);
+        if (parentPath) {
+          const parentObj = parser.parse(fs.readFileSync(parentPath, "utf8"));
+          parentObj.document.isLocked = true;
+          fs.writeFileSync(parentPath, builder.build(parentObj));
+        }
+      }
     }
 
     fs.writeFileSync(filePath, builder.build(jsonObj));
@@ -377,7 +432,9 @@ app.post("/api/documents/:id/lock", (req, res) => {
     const builder = new XMLBuilder({ format: true });
     const jsonObj = parser.parse(fs.readFileSync(filePath, "utf8"));
 
-    const isAdmin = req.body.adminPassword === process.env.ADMIN_PASSWORD;
+    const isAdmin =
+      (req.session.user && req.session.user.isAdmin) ||
+      req.body.adminPassword === process.env.ADMIN_PASSWORD;
 
     if (
       !isAdmin &&
@@ -406,19 +463,26 @@ app.delete("/api/documents/:id", (req, res) => {
 
     const jsonObj = new XMLParser().parse(fs.readFileSync(filePath, "utf8"));
 
-    if (
-      jsonObj.document.isPaid === true ||
-      jsonObj.document.isPaid === "true"
-    ) {
-      return res.status(403).json({
-        error: "Dokument je zaplatený. Pre vymazanie použite Administrátora.",
-      });
-    }
-    if (
-      jsonObj.document.isLocked === true ||
-      jsonObj.document.isLocked === "true"
-    ) {
-      return res.status(403).json({ error: "Dokument je zamknutý." });
+    const isAdmin =
+      (req.session.user && req.session.user.isAdmin) ||
+      req.headers["x-admin-password"] === process.env.ADMIN_PASSWORD;
+
+    // Ak je zaplatený alebo zamknutý a NIE JE admin, zablokujeme
+    if (!isAdmin) {
+      if (
+        jsonObj.document.isPaid === true ||
+        jsonObj.document.isPaid === "true"
+      ) {
+        return res.status(403).json({
+          error: "Dokument je zaplatený. Pre vymazanie použite Administrátora.",
+        });
+      }
+      if (
+        jsonObj.document.isLocked === true ||
+        jsonObj.document.isLocked === "true"
+      ) {
+        return res.status(403).json({ error: "Dokument je zamknutý." });
+      }
     }
 
     fs.unlinkSync(filePath);

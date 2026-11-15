@@ -28,93 +28,63 @@ window.onload = () => {
 
     document.getElementById("issueDate").valueAsDate = new Date();
     document.getElementById("deliveryDate").valueAsDate = new Date();
-    loadSklad();
 
-    // NOVÉ: Načítanie farby pre top-nav
-    fetch("/api/settings")
-      .then((res) => res.json())
-      .then((settings) => {
-        if (settings.topBarColor) {
-          const topNav = document.getElementById("mainTopNav");
-          if (topNav) topNav.style.backgroundColor = settings.topBarColor;
-        }
-      });
-
+    // Načítame všetky potrebné dáta naraz (vrátane nastavení)
     Promise.all([
       fetch("/api/companies").then((res) => res.json()),
       fetch("/api/clients").then((res) => res.json()),
       fetch("/api/documents").then((res) => res.json()),
+      fetch("/api/settings").then((res) => res.json()),
     ])
-      .then(([companies, clients, docs]) => {
+      .then(([companies, clients, docs, settings]) => {
         allCompanies = companies;
         allClients = clients;
         allDocsForCheck = docs;
+        appSettings = settings;
+        customTextGlobal = settings.customText || "";
+
+        // Aplikujeme farbu horného panela
+        if (settings.topBarColor) {
+          const topNav = document.getElementById("mainTopNav");
+          if (topNav) topNav.style.backgroundColor = settings.topBarColor;
+        }
+
         renderList("company", allCompanies);
         renderList("client", allClients);
 
-        fetch("/api/settings")
-          .then((res) => res.json())
-          .then((settings) => {
-            appSettings = settings;
-            customTextGlobal = settings.customText || "";
+        // Zistíme, ktorú firmu použiť ako predvolenú
+        const activeComp =
+          urlCompanyId || settings.activeCompanyId || settings.defaultCompanyId;
 
-            const isInvoice =
-              typeParam === "PP" ||
-              typeParam === "ZP" ||
-              typeParam === "VF" ||
-              fromParam ||
-              fromZpParam ||
-              (idParam && (idParam.includes("PP") || idParam.includes("ZP"))) ||
-              docType === "PP" ||
-              docType === "ZP" ||
-              docType === "VF";
-            const daysToAdd = isInvoice
-              ? settings.faDueDays || 15
-              : settings.cpValidityDays || 15;
-            const nextDate = new Date();
-            nextDate.setDate(nextDate.getDate() + daysToAdd);
-            document.getElementById("validUntil").valueAsDate = nextDate;
+        // Načítame sklad pre správnu firmu
+        loadSklad(activeComp);
 
-            if (settings.logoBase64) {
-              document.getElementById("p-logo").src = settings.logoBase64;
-              document.getElementById("p-logo").style.display = "block";
-            }
-
-            const activeComp =
-              urlCompanyId ||
-              settings.activeCompanyId ||
-              settings.defaultCompanyId;
-
-            initEditor(
-              idParam,
-              draftParam,
-              fromParam,
-              activeComp,
-              fromZpParam,
-              typeParam,
-            );
-          })
-          .catch((err) => {
-            initEditor(
-              idParam,
-              draftParam,
-              fromParam,
-              urlCompanyId || "",
-              fromZpParam,
-              typeParam,
-            );
-          });
+        // Spustíme editor
+        initEditor(
+          idParam,
+          draftParam,
+          fromParam,
+          activeComp,
+          fromZpParam,
+          typeParam,
+        );
       })
-      .catch((err) => alert("Chyba pri načítavaní dát zo servera."));
+      .catch((err) => {
+        console.error(err);
+        alert("Chyba pri načítavaní dát zo servera.");
+      });
   } catch (e) {
     console.error(e);
     document.getElementById("pageTitle").textContent = "Chyba pri načítaní";
   }
 
+  // Zatváranie modálnych okien kliknutím mimo
   window.onclick = function (event) {
     if (event.target.classList.contains("modal"))
       event.target.style.display = "none";
   };
+
+  // Zatváranie dropdownu pre položky
   document.addEventListener("click", (e) => {
     const dropdown = document.getElementById("itemDropdown");
     if (
@@ -125,6 +95,51 @@ window.onload = () => {
       dropdown.style.display = "none";
   });
 };
+
+// UPRAVENÁ FUNKCIA pre loadSklad
+function loadSklad(companyId = null) {
+  if (!companyId) {
+    companyId = document.getElementById("companySelect").value;
+  }
+
+  // Zistíme názov súboru z nastavení pre firmu
+  let fileName = "sablona-sklad.xlsx";
+  if (
+    companyId &&
+    appSettings.perCompany &&
+    appSettings.perCompany[companyId]
+  ) {
+    fileName =
+      appSettings.perCompany[companyId].itemsFileName || "sablona-sklad.xlsx";
+  }
+
+  fetch(`/api/items?fileName=${encodeURIComponent(fileName)}`)
+    .then(async (res) => {
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || "Server neodpovedá.");
+      }
+      return res.json();
+    })
+    .then((data) => {
+      skladItems = data.map((item) => {
+        const cleanItem = {};
+        for (let key in item) {
+          if (item.hasOwnProperty(key)) cleanItem[key.trim()] = item[key];
+        }
+        return cleanItem;
+      });
+      window.isSkladValid = true; // Povolí vytváranie
+    })
+    .catch((err) => {
+      console.error(err);
+      skladItems = [];
+      window.isSkladValid = false;
+      alert(
+        `CHYBA: Nepodarilo sa načítať sklad (${fileName}).\nNebude možné pridávať položky a vytvoriť dokument.`,
+      );
+    });
+}
 
 function initEditor(
   idParam,
@@ -167,7 +182,7 @@ function initEditor(
         if (zpDoc.parentDocument) {
           loadSavedDocument(zpDoc.parentDocument, true);
         } else {
-          // OPRAVA: Kopírovanie položiek z voľnej ZP
+          // Kopírovanie položiek z voľnej ZP
           document.getElementById("companySelect").value =
             zpDoc.companyId || defaultCompanyId;
           document.getElementById("clientSelect").value = zpDoc.clientId || "";
