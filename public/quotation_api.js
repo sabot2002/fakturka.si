@@ -1,9 +1,26 @@
 // quotation_api.js
 
-function loadSklad() {
-  fetch("/api/items")
+function loadSklad(companyId = null) {
+  if (!companyId) {
+    companyId = document.getElementById("companySelect").value;
+  }
+
+  let fileName = "sablona-sklad.xlsx";
+  if (
+    companyId &&
+    appSettings.perCompany &&
+    appSettings.perCompany[companyId]
+  ) {
+    fileName =
+      appSettings.perCompany[companyId].itemsFileName || "sablona-sklad.xlsx";
+  }
+
+  fetch(`/api/items?fileName=${encodeURIComponent(fileName)}`)
     .then(async (res) => {
-      if (!res.ok) throw new Error("Server neodpovedá.");
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || "Server neodpovedá.");
+      }
       return res.json();
     })
     .then((data) => {
@@ -14,14 +31,29 @@ function loadSklad() {
         }
         return cleanItem;
       });
+      window.isSkladValid = true;
     })
-    .catch((err) => console.error(err));
+    .catch((err) => {
+      console.error(err);
+      skladItems = [];
+      window.isSkladValid = false;
+      alert(
+        `CHYBA: Nepodarilo sa načítať sklad (${fileName}).\nNebude možné pridávať položky a vytvoriť dokument.`,
+      );
+    });
 }
 
 function loadSavedDocument(id, asInvoice = false) {
   fetch(`/api/documents/${id}`)
     .then((res) => res.json())
     .then((doc) => {
+      // OPRAVA: Kontrola, či server nevrátil chybu (napr. 404)
+      if (doc.error) {
+        alert("Chyba pri načítavaní dokumentu: " + doc.error);
+        window.location.href = "/dashboard.html";
+        return;
+      }
+
       if (!asInvoice) {
         parentZpDocument = doc.parentDocument || null;
         let adv = 0;
@@ -175,7 +207,10 @@ function loadSavedDocument(id, asInvoice = false) {
       }
       setTimeout(calculateTotals, 50);
     })
-    .catch((err) => console.error(err));
+    .catch((err) => {
+      console.error(err);
+      alert("Chyba pri načítavaní dokumentu.");
+    });
 }
 
 function loadDraft(defaultCompanyId = "") {
@@ -352,9 +387,6 @@ async function saveQuotation(isCopy = false) {
   const clSnapshot = allClients.find((c) => String(c.id) === String(clientId));
 
   const documentData = {
-    createdBy:
-      (await fetch("/api/auth/status").then((r) => r.json())).user?.name ||
-      "Neznámy",
     issueDate: document.getElementById("issueDate").value,
     deliveryDate: document.getElementById("deliveryDate").value,
     validUntil: document.getElementById("validUntil").value,
@@ -403,13 +435,17 @@ async function saveQuotation(isCopy = false) {
         else if (docType === "PP" || docType === "VF") prefix = "draft_pp_";
         localStorage.removeItem(prefix + currentDraftNum);
       }
-      if (result.updated)
+
+      if (result.updated) {
         alert(`Zmeny uložené do: ${getDisplayId(result.documentNumber)}`);
-      else
+      } else {
         alert(
           `Nový dokument bol uložený!\nČíslo: ${getDisplayId(result.documentNumber)}`,
         );
-      window.location.href = "/dashboard.html";
+      }
+
+      // Presmerujeme na plné ID (napr. 1712345678_26PP005)
+      window.location.href = `/quotation.html?id=${result.documentNumber}`;
     } else alert("Chyba: " + result.error);
   } catch (err) {
     alert("Chyba pri komunikácii so serverom.");
@@ -465,7 +501,7 @@ async function createAdvanceInvoice() {
       alert(
         `Zálohová faktúra bola vytvorená: ${getDisplayId(result.documentNumber)}`,
       );
-      window.location.href = "/dashboard.html";
+      window.location.href = `/quotation.html?id=${result.documentNumber}`;
     }
   } catch (err) {
     alert("Chyba pri vytváraní ZP.");

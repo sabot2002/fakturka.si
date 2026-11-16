@@ -32,7 +32,7 @@ window.onload = () => {
     Promise.all([
       fetch("/api/companies").then((res) => res.json()),
       fetch("/api/clients").then((res) => res.json()),
-      fetch("/api/documents").then((res) => res.json()),
+      fetch("/api/documents?year=all").then((res) => res.json()), // OPRAVA: Pridané ?year=all
       fetch("/api/settings").then((res) => res.json()),
     ])
       .then(([companies, clients, docs, settings]) => {

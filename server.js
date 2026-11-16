@@ -23,7 +23,6 @@ app.use(
 
 app.use(express.static(path.join(__dirname, "public")));
 
-// --- DEFINÍCIA CIEST A NASTAVENÍ (POSUNUTÉ HORE) ---
 const dataDir = path.join(__dirname, "data");
 const settingsPath = path.join(dataDir, "settings.json");
 if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir);
@@ -51,7 +50,6 @@ app.post("/api/auth/login", (req, res) => {
       .status(401)
       .json({ success: false, message: "Zadajte používateľské meno." });
 
-  // 1. Kontrola Admina
   const adminUser = process.env.ADMIN_USERNAME || "admin";
   if (
     username.toLowerCase() === adminUser.toLowerCase() &&
@@ -62,7 +60,6 @@ app.post("/api/auth/login", (req, res) => {
     return res.json({ success: true, user: req.session.user });
   }
 
-  // 2. Kontrola bežných používateľov
   const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
   const userSettings = settings.users || {};
   const userKeys = Object.keys(process.env).filter(
@@ -73,7 +70,6 @@ app.post("/api/auth/login", (req, res) => {
     if (process.env[key] === password) {
       const userKey = key.replace("_PASSWORD", "");
       const userInfo = userSettings[userKey] || {};
-
       const validUsernames = [
         userInfo.nickname ? userInfo.nickname.toLowerCase() : "",
         userInfo.name ? userInfo.name.toLowerCase() : "",
@@ -90,28 +86,24 @@ app.post("/api/auth/login", (req, res) => {
         };
         return res.json({ success: true, user: req.session.user });
       } else {
-        return res
-          .status(401)
-          .json({
-            success: false,
-            message: "Heslo je správne, ale používateľské meno nesedí.",
-          });
+        return res.status(401).json({
+          success: false,
+          message: "Heslo je správne, ale používateľské meno nesedí.",
+        });
       }
     }
   }
-
   res
     .status(401)
     .json({ success: false, message: "Nesprávne prihlasovacie údaje." });
 });
 
-app.get("/api/auth/status", (req, res) => {
+app.get("/api/auth/status", (req, res) =>
   res.json({
     loggedIn: !!req.session.loggedIn,
     user: req.session.user || null,
-  });
-});
-
+  }),
+);
 app.post("/api/auth/verify-admin", (req, res) => {
   const { password } = req.body;
   if (password === process.env.ADMIN_PASSWORD) res.json({ success: true });
@@ -119,21 +111,17 @@ app.post("/api/auth/verify-admin", (req, res) => {
     res.status(401).json({ success: false, message: "Nesprávne admin heslo." });
 });
 
-// Middleware pre overenie prihlásenia
 app.use("/api", (req, res, next) => {
   if (
     req.session.loggedIn ||
     req.path === "/auth/login" ||
     req.path === "/auth/status" ||
     req.path === "/auth/verify-admin"
-  ) {
+  )
     next();
-  } else {
-    res.status(401).json({ error: "Neautorizovaný prístup" });
-  }
+  else res.status(401).json({ error: "Neautorizovaný prístup" });
 });
 
-// --- SYSTÉMOVÉ API ---
 app.get("/api/system/admin-username", (req, res) =>
   res.json({ adminUsername: process.env.ADMIN_USERNAME || "admin" }),
 );
@@ -144,24 +132,19 @@ app.get("/api/system/users", (req, res) => {
   res.json(keys.map((k) => k.replace("_PASSWORD", "")));
 });
 
-// NOVÉ: Zistenie dostupných rokov (priečinkov) v documents
 app.get("/api/documents/years", (req, res) => {
   try {
     const baseDocsDir = path.join(dataDir, "documents");
     if (!fs.existsSync(baseDocsDir))
       return res.json([new Date().getFullYear().toString()]);
-
     const years = fs.readdirSync(baseDocsDir).filter((f) => {
       const fullPath = path.join(baseDocsDir, f);
       return fs.statSync(fullPath).isDirectory() && /^\d{4}$/.test(f);
     });
-
     const currentYear = new Date().getFullYear().toString();
     const nextYear = (new Date().getFullYear() + 1).toString();
-
     if (!years.includes(currentYear)) years.push(currentYear);
     if (!years.includes(nextYear)) years.push(nextYear);
-
     years.sort((a, b) => parseInt(b) - parseInt(a));
     res.json(years);
   } catch (e) {
@@ -169,7 +152,6 @@ app.get("/api/documents/years", (req, res) => {
   }
 });
 
-// --- NASTAVENIA ---
 app.get("/api/settings", (req, res) =>
   res.json(JSON.parse(fs.readFileSync(settingsPath, "utf8"))),
 );
@@ -182,11 +164,9 @@ app.post("/api/settings", (req, res) => {
         const nick = (newSettings.users[key].nickname || "").toLowerCase();
         const name = (newSettings.users[key].name || "").toLowerCase();
         if (nick === adminUser || name === adminUser) {
-          return res
-            .status(400)
-            .json({
-              error: `Meno alebo prezývka "${adminUser}" je vyhradená pre administrátora.`,
-            });
+          return res.status(400).json({
+            error: `Meno alebo prezývka "${adminUser}" je vyhradená pre administrátora.`,
+          });
         }
       }
     }
@@ -197,7 +177,6 @@ app.post("/api/settings", (req, res) => {
   }
 });
 
-// --- API PRE FIRMY ---
 app.get("/api/company-api/:companyId", (req, res) => {
   const companyId = req.params.companyId;
   const specificUrl = process.env[`API_URL_COMPANY_${companyId}`];
@@ -205,7 +184,6 @@ app.get("/api/company-api/:companyId", (req, res) => {
   const globalUrl = process.env.FAKTURUJ_API_URL;
   const globalKey = process.env.FAKTURUJ_API_KEY;
   const isDisabled = (val) => val === "none" || val === "disabled";
-
   if (isDisabled(specificUrl) || isDisabled(specificKey))
     return res.json({ apiKey: null, apiUrl: null });
   if (specificUrl && specificKey)
@@ -215,7 +193,6 @@ app.get("/api/company-api/:companyId", (req, res) => {
   res.json({ apiKey: globalKey || null, apiUrl: globalUrl || null });
 });
 
-// --- SKLAD (XLSX) ---
 app.get("/api/items", (req, res) => {
   try {
     const fileName = req.query.fileName || "sablona-sklad.xlsx";
@@ -230,7 +207,6 @@ app.get("/api/items", (req, res) => {
   }
 });
 
-// --- KLIENTI A FIRMY ---
 const clientsPath = path.join(dataDir, "clients.json");
 const companiesPath = path.join(dataDir, "companies.json");
 if (!fs.existsSync(clientsPath)) fs.writeFileSync(clientsPath, "[]");
@@ -280,18 +256,13 @@ app.put("/api/companies/:id", (req, res) => {
   } else res.status(404).json({ error: "Nenájdené" });
 });
 
-// --- DOKUMENTY ---
 const getFilePath = (id) => {
   const docsDir = path.join(dataDir, "documents");
   if (!fs.existsSync(docsDir)) return null;
-
-  // 1. Hľadáme v koreňovom priečinku (staršie súbory bez rokov)
   let file = fs
     .readdirSync(docsDir)
     .find((f) => f.endsWith(`_${id}.xml`) || f === `${id}.xml`);
   if (file) return path.join(docsDir, file);
-
-  // 2. Hľadáme v podpriečinkoch (podľa rokov)
   const years = fs
     .readdirSync(docsDir)
     .filter((f) => fs.statSync(path.join(docsDir, f)).isDirectory());
@@ -308,13 +279,9 @@ const getFilePath = (id) => {
 app.post("/api/save-document", (req, res) => {
   try {
     const { type, data } = req.body;
-
-    // NOVÉ: Zistíme rok z dátumu vystavenia (issueDate). Ak nie je zadaný, použijeme aktuálny rok.
     const issueDateStr =
       data.issueDate || new Date().toISOString().split("T")[0];
-    const issueYear = issueDateStr.split("-")[0]; // Získa napr. "2026"
-
-    // Ukladáme do priečinka podľa roka vystavenia
+    const issueYear = issueDateStr.split("-")[0];
     const docsDir = path.join(dataDir, "documents", issueYear);
     if (!fs.existsSync(docsDir)) fs.mkdirSync(docsDir, { recursive: true });
 
@@ -322,7 +289,6 @@ app.post("/api/save-document", (req, res) => {
       const filePath = getFilePath(data.documentNumber);
       if (!filePath)
         return res.status(404).json({ error: "Dokument sa nenašiel." });
-
       const parser = new XMLParser();
       const jsonObj = parser.parse(fs.readFileSync(filePath, "utf8"));
       if (
@@ -351,14 +317,12 @@ app.post("/api/save-document", (req, res) => {
       });
     }
 
-    // Nový dokument (generovanie čísla)
-    const yearShort = issueYear.slice(-2); // Získa napr. "26"
+    const yearShort = issueYear.slice(-2);
     const companyId = data.companyId;
     let safeType = type === "FA" || type === "VF" ? "PP" : type;
     const prefix = `${yearShort}${safeType}`;
     let maxNum = 0;
 
-    // Prechádzame všetky roky, aby sme našli najvyššie číslo pre danú firmu a typ
     const baseDocsDir = path.join(dataDir, "documents");
     const allDirs = [
       baseDocsDir,
@@ -396,7 +360,6 @@ app.post("/api/save-document", (req, res) => {
 
     const seqNum = (maxNum + 1).toString().padStart(3, "0");
     const documentNumber = `${prefix}${seqNum}`;
-
     const xmlObj = {
       document: {
         number: documentNumber,
@@ -413,11 +376,18 @@ app.post("/api/save-document", (req, res) => {
       },
     };
 
+    const fileName = `${companyId}_${documentNumber}.xml`;
     fs.writeFileSync(
-      path.join(docsDir, `${companyId}_${documentNumber}.xml`),
+      path.join(docsDir, fileName),
       new XMLBuilder({ format: true }).build(xmlObj),
     );
-    res.json({ success: true, documentNumber: documentNumber, updated: false });
+
+    // OPRAVA: Vraciame plné ID, aby sa editor vedel správne načítať
+    res.json({
+      success: true,
+      documentNumber: `${companyId}_${documentNumber}`,
+      updated: false,
+    });
   } catch (error) {
     console.error(error);
     res.status(500).json({ error: "Nepodarilo sa uložiť dokument." });
@@ -426,7 +396,8 @@ app.post("/api/save-document", (req, res) => {
 
 app.get("/api/documents", (req, res) => {
   try {
-    const yearParam = req.query.year;
+    // OPRAVA: Ak parameter "year" chýba, nastavíme ho na "all", aby to nespadlo
+    const yearParam = req.query.year || "all";
     const baseDocsDir = path.join(dataDir, "documents");
     if (!fs.existsSync(baseDocsDir)) return res.json([]);
 
@@ -503,12 +474,10 @@ app.post("/api/documents/:id/paid", (req, res) => {
         jsonObj.document.isPaid === "true") &&
       req.body.paid === false
     ) {
-      return res
-        .status(403)
-        .json({
-          error:
-            "Zaplatený doklad nemožno odomknúť bez administrátorského hesla.",
-        });
+      return res.status(403).json({
+        error:
+          "Zaplatený doklad nemožno odomknúť bez administrátorského hesla.",
+      });
     }
     jsonObj.document.isPaid = req.body.paid;
     if (req.body.paid === true || req.body.paid === "true") {
@@ -548,12 +517,10 @@ app.post("/api/documents/:id/lock", (req, res) => {
         jsonObj.document.isPaid === "true") &&
       req.body.lock === false
     ) {
-      return res
-        .status(403)
-        .json({
-          error:
-            "Zaplatený doklad nemožno odomknúť bez administrátorského hesla.",
-        });
+      return res.status(403).json({
+        error:
+          "Zaplatený doklad nemožno odomknúť bez administrátorského hesla.",
+      });
     }
     jsonObj.document.isLocked = req.body.lock;
     fs.writeFileSync(filePath, builder.build(jsonObj));
