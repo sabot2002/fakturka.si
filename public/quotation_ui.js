@@ -60,9 +60,12 @@ function selectItem(type, item) {
       `IČO: ${item.ico || "-"} | DIČ: ${item.dic || "-"}`;
     closeModal("companyModal");
 
-    // Pri zmene firmy prefiltrujeme zákazníkov
     if (typeof filterClientsForCompany === "function") {
       filterClientsForCompany(item.id);
+    }
+
+    if (!currentSavedId && typeof setDefaultDates === "function") {
+      setDefaultDates(item.id, docType);
     }
   }
   if (!currentSavedId) saveDraft();
@@ -129,8 +132,7 @@ function groupSelected() {
     if (checkbox && checkbox.checked) {
       const qty = parseFloat(row.querySelector(".item-qty").value) || 0;
       const price = parseFloat(row.querySelector(".item-price").value) || 0;
-      const discount =
-        parseFloat(row.querySelector(".item-discount").value) || 0;
+      const discount = parseFloat(row.querySelector(".item-discount").value) || 0;
       totalBasePrice += qty * price * (1 - discount / 100);
       originalItems.push({
         code: row.querySelector(".item-code").value,
@@ -315,169 +317,173 @@ function preparePrint() {
   if (docType === "ZP") docTitle = "Zálohová faktúra:";
 
   document.getElementById("p-doc-type-title").textContent = docTitle;
-  document.getElementById("p-doc-number").textContent =
-    getDisplayId(currentSavedId);
+  document.getElementById("p-doc-number").textContent = getDisplayId(currentSavedId);
 
   const dateFormat = appSettings.dateFormat || "DD.MM.YYYY";
   const rawIssueDate = document.getElementById("issueDate").value;
   const rawDeliveryDate = document.getElementById("deliveryDate").value;
   const rawValidDate = document.getElementById("validUntil").value;
 
-  document.getElementById("p-date-issue-2").textContent = formatDate(
-    rawIssueDate,
-    dateFormat,
-  );
-  document.getElementById("p-date-valid-2").textContent = formatDate(
-    rawValidDate,
-    dateFormat,
-  );
-  document.getElementById("p-delivery-date").textContent = formatDate(
-    rawDeliveryDate,
-    dateFormat,
-  );
+  document.getElementById("p-date-issue-2").textContent = formatDate(rawIssueDate, dateFormat);
+  document.getElementById("p-date-valid-2").textContent = formatDate(rawValidDate, dateFormat);
+  document.getElementById("p-delivery-date").textContent = formatDate(rawDeliveryDate, dateFormat);
 
-  document.getElementById("p-date-issue-cp").textContent = formatDate(
-    rawIssueDate,
-    dateFormat,
-  );
-  document.getElementById("p-date-valid-cp").textContent = formatDate(
-    rawValidDate,
-    dateFormat,
-  );
+  document.getElementById("p-date-issue-cp").textContent = formatDate(rawIssueDate, dateFormat);
+  document.getElementById("p-date-valid-cp").textContent = formatDate(rawValidDate, dateFormat);
 
   const cId = document.getElementById("companySelect").value;
-  let company =
-    currentCompanySnapshot ||
-    allCompanies.find((c) => String(c.id) === String(cId));
+  let company = currentCompanySnapshot || allCompanies.find((c) => String(c.id) === String(cId));
+
+  // Zmena názvu súboru (hlavičky stránky) pre tlač/PDF
+  let filePrefix = "Dokument";
+  if (docType === "CP") filePrefix = "Cenova_ponuka";
+  else if (docType === "ZP") filePrefix = "Zalohova_faktura";
+  else if (docType === "PP" || docType === "VF") filePrefix = "Faktura";
+
+  let docNumStr = getDisplayId(currentSavedId) || "Koncept";
+  let compNameClean = company ? company.name.replace(/[^a-zA-Z0-9]/g, "_").replace(/_+/g, "_") : "Firma";
+  if (compNameClean.endsWith("_")) compNameClean = compNameClean.slice(0, -1);
+  document.title = `${filePrefix}_${docNumStr}_${compNameClean}`;
+
 
   if (company) {
-    const cSet =
-      appSettings.perCompany && appSettings.perCompany[company.id]
-        ? appSettings.perCompany[company.id]
-        : appSettings;
+    const cSet = (appSettings.perCompany && appSettings.perCompany[company.id]) ? appSettings.perCompany[company.id] : appSettings;
 
     document.getElementById("p-company-name").textContent = company.name || "";
-    document.getElementById("p-company-address").textContent =
-      company.address || "";
-    document.getElementById("p-company-city").textContent =
-      (company.zip ? company.zip + " " : "") +
-      (company.city || "") +
-      " " +
-      (company.country || "");
+    document.getElementById("p-company-address").textContent = company.address || "";
+    document.getElementById("p-company-city").textContent = (company.zip ? company.zip + " " : "") + (company.city || "") + " " + (company.country || "");
     document.getElementById("p-company-ico").textContent = company.ico || "-";
     document.getElementById("p-company-dic").textContent = company.dic || "-";
 
     const icDphValue = company.icDph ? company.icDph.trim() : "";
     if (icDphValue && icDphValue !== "-") {
-      document.getElementById("p-company-icdph-label").style.display =
-        "inline-block";
+      document.getElementById("p-company-icdph-label").style.display = "inline-block";
       document.getElementById("p-company-icdph-label").textContent = "IČ DPH:";
       document.getElementById("p-company-icdph").textContent = company.icDph;
     } else {
       document.getElementById("p-company-icdph-label").style.display = "none";
-      document.getElementById("p-company-icdph").textContent =
-        "Nie sme platca DPH";
+      document.getElementById("p-company-icdph").textContent = "Nie sme platca DPH";
     }
 
-    document.getElementById("p-company-dph-note").textContent =
-      company.dphNote || "";
-    document.getElementById("p-company-register-note").textContent =
-      company.registerNote || "";
-    document.getElementById("p-company-dph-note-bottom").textContent =
-      company.dphNoteBottom || "";
-    document.getElementById("p-bank-connection").textContent =
-      company.bankConnection || "";
+    document.getElementById("p-company-dph-note").textContent = company.dphNote || "";
+    document.getElementById("p-company-register-note").textContent = company.registerNote || "";
+    document.getElementById("p-company-dph-note-bottom").textContent = company.dphNoteBottom || "";
+    document.getElementById("p-bank-connection").textContent = company.bankConnection || "";
     document.getElementById("p-iban").textContent = company.iban || "";
 
-    document.getElementById("p-contact-person").textContent =
-      cSet.cpContactPerson || "";
-    document.getElementById("p-contact-phone").textContent =
-      cSet.cpContactPhone || "";
-    document.getElementById("p-contact-email").textContent =
-      cSet.cpContactEmail || "";
+    // Inteligentné dosadenie kontaktných údajov
+    let contactPerson = "";
+    let contactPhone = "";
+    let contactEmail = "";
 
-    let paymentMethod =
-      docType === "CP"
-        ? cSet.cpPaymentMethod || "Prevodom"
-        : cSet.faPaymentMethod || "Prevodom";
+    if (currentUserSession && !currentUserSession.isAdmin) {
+      const uKey = currentUserSession.key;
+      const userSettings = appSettings.users ? appSettings.users[uKey] : null;
+      
+      if (userSettings) {
+         contactPerson = userSettings.contactPerson || userSettings.name || currentUserSession.name;
+         contactPhone = userSettings.phone || currentUserSession.phone || "";
+         contactEmail = userSettings.email || currentUserSession.email || "";
+      } else {
+         contactPerson = currentUserSession.name || "";
+         contactPhone = currentUserSession.phone || "";
+         contactEmail = currentUserSession.email || "";
+      }
+    } else {
+      const mainUserId = cSet.mainUserId;
+      if (mainUserId && appSettings.users && appSettings.users[mainUserId]) {
+        const mainUser = appSettings.users[mainUserId];
+        contactPerson = mainUser.contactPerson || mainUser.name || "";
+        contactPhone = mainUser.phone || "";
+        contactEmail = mainUser.email || "";
+      } else {
+        contactPerson = "Meno osoby";
+        contactPhone = "+421 ...";
+        contactEmail = "email@firma.sk";
+      }
+    }
+
+    document.getElementById("p-contact-person").textContent = contactPerson;
+    document.getElementById("p-contact-phone").textContent = contactPhone;
+    document.getElementById("p-contact-email").textContent = contactEmail;
+
+    let paymentMethod = docType === "CP" ? (cSet.cpPaymentMethod || "Prevodom") : (cSet.faPaymentMethod || "Prevodom");
     document.getElementById("p-payment-method-cp").textContent = paymentMethod;
     document.getElementById("p-payment-method-2").textContent = paymentMethod;
 
+    // --- NOVÉ: LOGIKA PRE VÝBER LOGO (POUŽÍVATEĽ vs. FIRMA) ---
     const printLogo = document.getElementById("p-logo");
-    if (company.logoBase64) {
-      printLogo.src = company.logoBase64;
-      printLogo.style.display = "block";
+    let useUserLogo = false;
+    let userLogoData = "";
+
+    // Skontrolujeme, či je prihlásený bežný používateľ a či chce použiť vlastné logo
+    if (currentUserSession && !currentUserSession.isAdmin) {
+        const uKey = currentUserSession.key;
+        const userSettings = appSettings.users ? appSettings.users[uKey] : null;
+        
+        if (userSettings && userSettings.useCustomLogo && userSettings.customLogoBase64) {
+            useUserLogo = true;
+            userLogoData = userSettings.customLogoBase64;
+        }
+    }
+
+    if (useUserLogo) {
+        // 1. Priorita: Vlastné logo používateľa
+        printLogo.src = userLogoData;
+        printLogo.style.display = "block";
+    } else if (company.logoBase64) {
+        // 2. Priorita: Logo firmy
+        printLogo.src = company.logoBase64;
+        printLogo.style.display = "block";
     } else {
-      printLogo.style.display = "none";
+        // 3. Žiadne logo
+        printLogo.style.display = "none";
     }
   }
 
   if (docType === "CP") {
     document.getElementById("cp-dates-block").style.display = "block";
-    document.getElementById("invoice-final-recipient-block").style.display =
-      "none";
+    document.getElementById("invoice-final-recipient-block").style.display = "none";
     document.getElementById("invoice-bank-block").style.display = "none";
 
-    const cSet =
-      appSettings.perCompany && appSettings.perCompany[cId]
-        ? appSettings.perCompany[cId]
-        : {};
+    const cSet = (appSettings.perCompany && appSettings.perCompany[cId]) ? appSettings.perCompany[cId] : {};
     document.getElementById("p-invoice-footer").textContent = "";
-    document.getElementById("p-custom-text").textContent =
-      cSet.customText ||
-      customTextGlobal ||
-      "Cena môže byť upravená podľa skutočne vykonaných prác alebo zmeny rozsahu.\nPonuka vychádza z podkladov poskytnutých zákazníkom.";
+    document.getElementById("p-custom-text").textContent = cSet.customText || customTextGlobal || "Cena môže byť upravená podľa skutočne vykonaných prác alebo zmeny rozsahu.\nPonuka vychádza z podkladov poskytnutých zákazníkom.";
   } else {
     document.getElementById("cp-dates-block").style.display = "none";
 
     const showFinal = document.getElementById("showFinalRecipient").checked;
     if (showFinal) {
-      document.getElementById("invoice-final-recipient-block").style.display =
-        "block";
+      document.getElementById("invoice-final-recipient-block").style.display = "block";
     } else {
-      document.getElementById("invoice-final-recipient-block").style.display =
-        "none";
+      document.getElementById("invoice-final-recipient-block").style.display = "none";
     }
 
     document.getElementById("invoice-bank-block").style.display = "block";
 
-    const cSet =
-      appSettings.perCompany && appSettings.perCompany[cId]
-        ? appSettings.perCompany[cId]
-        : {};
-    document.getElementById("p-invoice-footer").textContent =
-      cSet.invoiceFooterText || "Faktúra slúži zároveň ako dodací list";
+    const cSet = (appSettings.perCompany && appSettings.perCompany[cId]) ? appSettings.perCompany[cId] : {};
+    document.getElementById("p-invoice-footer").textContent = cSet.invoiceFooterText || "Faktúra slúži zároveň ako dodací list";
     document.getElementById("p-custom-text").textContent = "";
 
-    let vs = currentSavedId
-      ? getDisplayId(currentSavedId).replace(/[^0-9]/g, "")
-      : "0";
+    let vs = currentSavedId ? getDisplayId(currentSavedId).replace(/[^0-9]/g, "") : "0";
     document.getElementById("p-vs").textContent = vs;
     document.getElementById("p-ks").textContent = cSet.constantSymbol || "0008";
   }
 
   const clId = document.getElementById("clientSelect").value;
-  let client =
-    currentClientSnapshot ||
-    allClients.find((c) => String(c.id) === String(clId));
+  let client = currentClientSnapshot || allClients.find((c) => String(c.id) === String(clId));
   if (client) {
     document.getElementById("p-client-name").textContent = client.name || "";
-    document.getElementById("p-client-address").textContent =
-      client.address || "";
-    document.getElementById("p-client-city").textContent =
-      (client.zip ? client.zip + " " : "") + (client.city || "");
+    document.getElementById("p-client-address").textContent = client.address || "";
+    document.getElementById("p-client-city").textContent = (client.zip ? client.zip + " " : "") + (client.city || "");
     document.getElementById("p-client-ico").textContent = client.ico || "-";
     document.getElementById("p-client-dic").textContent = client.dic || "-";
     document.getElementById("p-client-icdph").textContent = client.icDph || "-";
 
-    document.getElementById("p-final-recipient-name").innerHTML =
-      client.finalName || "&nbsp;";
-    document.getElementById("p-final-recipient-address").innerHTML =
-      client.finalAddress || "&nbsp;";
-    document.getElementById("p-final-recipient-city").innerHTML =
-      client.finalCity || "&nbsp;";
-    document.getElementById("p-final-recipient-zip").innerHTML =
-      client.finalZip || "&nbsp;";
+    document.getElementById("p-final-recipient-name").innerHTML = client.finalName || "&nbsp;";
+    document.getElementById("p-final-recipient-address").innerHTML = client.finalAddress || "&nbsp;";
+    document.getElementById("p-final-recipient-city").innerHTML = client.finalCity || "&nbsp;";
+    document.getElementById("p-final-recipient-zip").innerHTML = client.finalZip || "&nbsp;";
   }
 
   const printBody = document.getElementById("printItemsBody");
@@ -507,35 +513,25 @@ function preparePrint() {
     printBody.appendChild(tr);
   });
 
-  document.getElementById("p-subtotal").textContent =
-    document.getElementById("subtotal").textContent;
-  document.getElementById("p-vat").textContent =
-    document.getElementById("vatTotal").textContent;
-  document.getElementById("p-discount").textContent =
-    document.getElementById("discountTotal").textContent;
+  document.getElementById("p-subtotal").textContent = document.getElementById("subtotal").textContent;
+  document.getElementById("p-vat").textContent = document.getElementById("vatTotal").textContent;
+  document.getElementById("p-discount").textContent = document.getElementById("discountTotal").textContent;
 
   const advanceRow = document.getElementById("p-advance-row");
   if (advancePaymentAmount > 0) {
     advanceRow.style.display = "flex";
-    document.getElementById("p-advance-amount").textContent =
-      "-" + advancePaymentAmount.toFixed(2) + " €";
+    document.getElementById("p-advance-amount").textContent = "-" + advancePaymentAmount.toFixed(2) + " €";
   } else {
     advanceRow.style.display = "none";
   }
 
-  document.getElementById("p-grandtotal").textContent =
-    document.getElementById("grandTotal").textContent;
+  document.getElementById("p-grandtotal").textContent = document.getElementById("grandTotal").textContent;
 
   const printLogo = document.getElementById("p-logo");
-  const triggerPrint = () => {
-    setTimeout(() => window.print(), 100);
-  };
+  const triggerPrint = () => { setTimeout(() => window.print(), 100); };
   if (printLogo.src && printLogo.style.display !== "none") {
     if (printLogo.complete) triggerPrint();
-    else {
-      printLogo.onload = triggerPrint;
-      printLogo.onerror = triggerPrint;
-    }
+    else { printLogo.onload = triggerPrint; printLogo.onerror = triggerPrint; }
   } else {
     triggerPrint();
   }

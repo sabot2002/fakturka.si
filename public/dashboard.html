@@ -78,6 +78,15 @@
         color: #333;
         border: 1px solid #ccc;
       }
+      .btn-info {
+        background-color: #17a2b8;
+        color: white;
+      }
+      .btn-success {
+        background: #28a745;
+        color: white;
+      }
+      
       .tabs {
         display: flex;
         gap: 10px;
@@ -131,10 +140,11 @@
         width: 100%;
         border-collapse: collapse;
         margin-top: 0;
+        table-layout: auto;
       }
       th,
       td {
-        padding: 12px 15px;
+        padding: 12px 10px;
         text-align: left;
         border-bottom: 1px solid #eee;
         vertical-align: middle;
@@ -149,6 +159,11 @@
         z-index: 10;
         box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
       }
+      
+      .nowrap {
+        white-space: nowrap;
+      }
+      
       tr:hover {
         background-color: #f9fbfd;
       }
@@ -186,43 +201,7 @@
         gap: 6px;
         flex-wrap: wrap;
         align-items: center;
-      }
-      .user-menu-container {
-        position: relative;
-        display: inline-block;
-        margin-left: 15px;
-      }
-      .user-menu-btn {
-        background: none;
-        border: none;
-        color: white;
-        font-weight: bold;
-        cursor: pointer;
-        font-size: 14px;
-      }
-      .user-menu-content {
-        display: none;
-        position: absolute;
-        right: 0;
-        background-color: #f9f9f9;
-        min-width: 160px;
-        box-shadow: 0px 8px 16px 0px rgba(0, 0, 0, 0.2);
-        z-index: 1000;
-        border-radius: 4px;
-        overflow: hidden;
-      }
-      .user-menu-content a {
-        color: black;
-        padding: 12px 16px;
-        text-decoration: none;
-        display: block;
-        font-size: 14px;
-      }
-      .user-menu-content a:hover {
-        background-color: #ddd;
-      }
-      .user-menu-container:hover .user-menu-content {
-        display: block;
+        min-width: 280px;
       }
       .year-select-box {
         display: flex;
@@ -256,28 +235,7 @@
           style="display: flex; gap: 15px; font-size: 14px; align-items: center"
           id="topNavLinks"
         >
-          <a href="/settings.html" style="color: white; text-decoration: none"
-            >Nastavenia</a
-          >
-          <a href="/clients.html" style="color: white; text-decoration: none"
-            >Zákazníci</a
-          >
-
-          <div
-            class="user-menu-container"
-            id="userMenuContainer"
-            style="display: none"
-          >
-            <button class="user-menu-btn" id="userMenuBtn">
-              👤 Používateľ ▼
-            </button>
-            <div class="user-menu-content">
-              <a href="/settings.html">⚙️ Nastavenia</a>
-              <a href="/index.html" onclick="localStorage.clear()"
-                >🚪 Odhlásiť sa</a
-              >
-            </div>
-          </div>
+          <!-- Odkazy sa generujú dynamicky cez navbar.js -->
         </div>
       </div>
 
@@ -292,22 +250,22 @@
           >
             🔐 Lock / Unlock
           </button>
+          
           <a
             id="linkNewZp"
             href="/quotation.html?type=ZP"
-            class="btn btn-outline"
-            style="color: #dc3545; border-color: #dc3545"
+            class="btn btn-primary"
             >+ nová zálohová faktúra</a
           >
           <a
             id="linkNewPp"
             href="/quotation.html?type=PP"
-            class="btn btn-outline"
-            style="color: #dc3545; border-color: #dc3545"
+            class="btn btn-info"
             >+ nová faktúra</a
           >
-          <a id="linkNewCp" href="/quotation.html" class="btn btn-primary"
-            >+ Vytvoriť novú ponuku</a
+          
+          <a id="linkNewCp" href="/quotation.html" class="btn btn-success"
+            >+ nová cenová ponuka</a
           >
         </div>
       </div>
@@ -342,16 +300,16 @@
       <table>
         <thead>
           <tr>
-            <th>Číslo dokumentu</th>
-            <th>Vytvoril</th>
-            <th>Moja firma</th>
-            <th>Zákazník</th>
-            <th>Typ</th>
-            <th>Dátum</th>
-            <th>Suma</th>
-            <th style="text-align: center">Zamknuté 🔒</th>
-            <th style="text-align: center">Zaplatené 💰</th>
-            <th>Akcia</th>
+            <th style="width: 100px">Číslo dokumentu</th>
+            <th style="width: 120px">Vytvoril</th>
+            <th style="width: 150px">Moja firma</th>
+            <th style="width: 150px">Zákazník</th>
+            <th style="width: 90px">Typ</th>
+            <th style="width: 100px">Dátum</th>
+            <th style="width: 90px">Suma</th>
+            <th style="width: 60px; text-align: center">Zamknuté 🔒</th>
+            <th style="width: 60px; text-align: center">Zaplatené 💰</th>
+            <th style="width: auto">Akcia</th>
           </tr>
         </thead>
         <tbody id="documentsBody">
@@ -381,13 +339,7 @@
             if (!data.loggedIn) window.location.href = "/index.html";
             else {
               currentUser = data.user;
-              if (currentUser) {
-                document.getElementById("userMenuContainer").style.display =
-                  "inline-block";
-                document.getElementById("userMenuBtn").textContent =
-                  `👤 ${currentUser.name} ${currentUser.nickname ? "(" + currentUser.nickname + ")" : ""} ▼`;
-              }
-
+              
               fetch("/api/settings")
                 .then((res) => res.json())
                 .then((settings) => {
@@ -440,12 +392,13 @@
           const newPwd = prompt("Zadajte ADMINISTRÁTORSKÉ heslo:");
           if (!newPwd) return;
 
+          // OPRAVA: Odstránené vnucovanie chyby, aby sme rozlíšili zlé heslo od chyby servera
           fetch("/api/auth/verify-admin", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ password: newPwd }),
           })
-            .then((res) => res.json())
+            .then((res) => res.json()) // Vždy sa pokúsime prečítať JSON
             .then((data) => {
               if (data.success) {
                 sessionStorage.setItem("adminPwd", newPwd);
@@ -460,10 +413,15 @@
                 checkAdminStatus();
                 renderTable();
               } else {
-                alert("Nesprávne administrátorské heslo!");
+                // Toto sa zobrazí, ak je heslo nesprávne
+                alert(data.message || "Nesprávne administrátorské heslo!");
               }
             })
-            .catch(() => alert("Chyba pri overovaní hesla."));
+            .catch((err) => {
+              // Toto sa zobrazí len pri skutočnej chybe siete/servera
+              console.error("Chyba pri komunikácii:", err);
+              alert("Chyba pri komunikácii so serverom. Server možno nebeží.");
+            });
         }
       }
 
@@ -493,7 +451,6 @@
         loadDocuments();
       }
 
-      // NOVÉ: Aktualizácia výberu rokov podľa nastavení firmy
       function updateYearSelect() {
         const compId = document.getElementById("globalCompanySelect").value;
         const yearSelect = document.getElementById("globalYearSelect");
@@ -510,17 +467,15 @@
         ) {
           visibleYears = appSettings.perCompany[compId].visibleYears;
         } else {
-          visibleYears = [new Date().getFullYear().toString()]; // Fallback len aktuálny rok
+          visibleYears = [new Date().getFullYear().toString()];
         }
 
-        // Zoradíme od najnovšieho po najstarší
         visibleYears.sort((a, b) => parseInt(b) - parseInt(a));
 
         visibleYears.forEach((y) => {
           yearSelect.innerHTML += `<option value="${y}">${y}</option>`;
         });
 
-        // Ak je len jeden rok, dropdown skryjeme (aby tam zbytočne neprekážal)
         if (visibleYears.length <= 1) {
           yearBox.style.display = "none";
         } else {
@@ -643,7 +598,9 @@
         }
 
         let actionBtns = `<a href="/quotation.html?id=${uniqueId}" class="btn btn-primary btn-small">Otvoriť</a>`;
-        const canDelete = isAdminMode || (!isLocked && !isPaid);
+        
+        // UPRAVENÉ: Mazanie je povolené len vtedy, ak dokument NIE JE zamknutý a NIE JE zaplatený.
+        const canDelete = (!isLocked && !isPaid);
 
         if (canDelete) {
           actionBtns += ` <button class="btn btn-danger btn-small" onclick="deleteDoc('${uniqueId}', '${doc.createdBy}', ${isPaid})">Vymazať</button>`;
@@ -678,13 +635,13 @@
 
         return `
           <tr class="${rowClass}">
-            <td><strong style="color: ${docColor};">${doc.number}</strong></td>
-            <td>${doc.createdBy || "-"}</td>
-            <td>${companyName}</td>
-            <td>${clientName}</td>
+            <td class="nowrap"><strong style="color: ${docColor};">${doc.number}</strong></td>
+            <td class="nowrap">${doc.createdBy || "-"}</td>
+            <td class="nowrap">${companyName}</td>
+            <td class="nowrap">${clientName}</td>
             <td><span class="badge">${typeLabel}</span></td>
-            <td>${dateStr}</td>
-            <td style="font-weight: bold;">${doc.grandTotal}</td>
+            <td class="nowrap">${dateStr}</td>
+            <td class="nowrap" style="font-weight: bold;">${doc.grandTotal}</td>
             <td style="text-align: center;"><input type="checkbox" class="lock-checkbox" ${isActuallyLocked ? "checked" : ""} ${lockDisabled} onchange="toggleLock('${uniqueId}', this.checked)"></td>
             <td style="text-align: center;">${paidCheckbox}</td>
             <td class="action-cell">${actionBtns}</td>
@@ -773,7 +730,8 @@
           .then((data) => {
             if (data.success) loadDocuments();
             else alert(data.error);
-          });
+          })
+          .catch(() => alert("Chyba pri komunikácii so serverom."));
       }
 
       function togglePaid(id, isPaid) {
@@ -787,7 +745,8 @@
           .then((data) => {
             if (data.success) loadDocuments();
             else alert(data.error);
-          });
+          })
+          .catch(() => alert("Chyba pri komunikácii so serverom."));
       }
 
       function deleteDoc(id, createdBy, isPaid) {
@@ -818,7 +777,8 @@
             .then((data) => {
               if (data.success) loadDocuments();
               else alert(data.error);
-            });
+            })
+            .catch(() => alert("Chyba pri komunikácii so serverom."));
         }
       }
     </script>

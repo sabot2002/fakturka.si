@@ -15,6 +15,7 @@ let customTextGlobal = "";
 let appSettings = {};
 let advancePaymentAmount = 0;
 let parentZpDocument = null;
+let currentUserSession = null;
 
 window.onload = () => {
   try {
@@ -26,28 +27,29 @@ window.onload = () => {
     const typeParam = urlParams.get("type");
     const urlCompanyId = urlParams.get("companyId");
 
-    document.getElementById("issueDate").valueAsDate = new Date();
-    document.getElementById("deliveryDate").valueAsDate = new Date();
-
     Promise.all([
       fetch("/api/companies").then((res) => res.json()),
       fetch("/api/clients").then((res) => res.json()),
-      fetch("/api/documents?year=all").then((res) => res.json()), // OPRAVA: Pridané ?year=all
+      fetch("/api/documents?year=all").then((res) => res.json()),
       fetch("/api/settings").then((res) => res.json()),
+      fetch("/api/auth/status").then((res) => res.json()),
     ])
-      .then(([companies, clients, docs, settings]) => {
+      .then(([companies, clients, docs, settings, authData]) => {
         allCompanies = companies;
         allClients = clients;
         allDocsForCheck = docs;
         appSettings = settings;
         customTextGlobal = settings.customText || "";
 
+        if (authData.loggedIn) {
+          currentUserSession = authData.user;
+        }
+
         if (settings.topBarColor) {
           const topNav = document.getElementById("mainTopNav");
           if (topNav) topNav.style.backgroundColor = settings.topBarColor;
         }
 
-        // Pri prvom načítaní zobrazíme len zákazníkov, ktorí sú povolení (ak nie je vybraná firma, zobrazia sa všetci)
         renderList("company", allCompanies);
         renderList("client", allClients);
 
@@ -90,22 +92,48 @@ window.onload = () => {
   });
 };
 
-// NOVÉ: Filtrovanie zákazníkov podľa vybranej firmy
 function filterClientsForCompany(companyId) {
   if (!companyId) {
-    // Ak nie je vybraná firma, zobrazíme všetkých
     renderList("client", allClients);
     return;
   }
 
   const filtered = allClients.filter((c) => {
-    // Ak zákazník nemá žiadne obmedzenie (allowedCompanies je prázdne alebo neexistuje), vidia ho všetci
     if (!c.allowedCompanies || c.allowedCompanies.length === 0) return true;
-    // Inak ho vidí len firma, ktorá je v zozname
     return c.allowedCompanies.includes(String(companyId));
   });
 
   renderList("client", filtered);
+}
+
+// Pomocná funkcia na nastavenie predvolených dátumov
+function setDefaultDates(companyId, type) {
+  // 1. Zistíme, aký dátum vystavenia máme v políčku. Ak je prázdny, použijeme dnešný.
+  let issueDateVal = document.getElementById("issueDate").value;
+  let baseDate = new Date();
+  if (issueDateVal) {
+    baseDate = new Date(issueDateVal);
+  } else {
+    document.getElementById("issueDate").valueAsDate = baseDate;
+    document.getElementById("deliveryDate").valueAsDate = baseDate;
+  }
+
+  const cSet =
+    appSettings.perCompany && appSettings.perCompany[companyId]
+      ? appSettings.perCompany[companyId]
+      : appSettings;
+
+  let daysToAdd = 15;
+  if (type === "CP") {
+    daysToAdd = cSet.cpValidityDays || 15;
+  } else {
+    daysToAdd = cSet.faDueDays || 15;
+  }
+
+  // 2. Pripočítame dni k základnému dátumu (dátumu vystavenia)
+  const nextDate = new Date(baseDate);
+  nextDate.setDate(nextDate.getDate() + parseInt(daysToAdd));
+  document.getElementById("validUntil").valueAsDate = nextDate;
 }
 
 function loadSklad(companyId = null) {
@@ -189,8 +217,16 @@ function initEditor(
             ) || 0;
         }
         advancePaymentAmount = zpSum;
+
         if (zpDoc.parentDocument) {
           loadSavedDocument(zpDoc.parentDocument, true);
+          // NOVÉ: Po načítaní z CP (cez ZP) prepíšeme dátumy pre VF
+          setTimeout(() => {
+            setDefaultDates(
+              document.getElementById("companySelect").value,
+              "VF",
+            );
+          }, 150);
         } else {
           document.getElementById("companySelect").value =
             zpDoc.companyId || defaultCompanyId;
@@ -229,6 +265,7 @@ function initEditor(
             addRow();
           }
           calculateTotals();
+          setDefaultDates(zpDoc.companyId || defaultCompanyId, "VF");
         }
       });
   } else if (fromParam) {
@@ -237,7 +274,12 @@ function initEditor(
     const displayFrom = getDisplayId(fromParam);
     document.getElementById("pageTitle").innerHTML =
       `Nová faktúra (z ${displayFrom}) <span id="autosaveMsg" class="autosave-badge">Uložené</span>`;
+
     loadSavedDocument(fromParam, true);
+    // NOVÉ: Po načítaní z CP prepíšeme dátumy pre novú PP
+    setTimeout(() => {
+      setDefaultDates(document.getElementById("companySelect").value, "PP");
+    }, 150);
   } else if (
     draftParam &&
     draftParam !== "null" &&
@@ -270,6 +312,8 @@ function initEditor(
       `Editor: Rozpracovaná ${typeLabel}${currentDraftNum} <span id="autosaveMsg" class="autosave-badge">Uložené</span>`;
     loadDraft();
   } else {
+    setDefaultDates(defaultCompanyId, typeParam || "CP");
+
     if (typeParam === "PP" || typeParam === "VF") {
       docType = "PP";
       let nextNum = parseInt(localStorage.getItem("next_draft_pp") || "1");
@@ -315,7 +359,6 @@ function initEditor(
     finalRecipientContainer.style.display = "none";
   }
 
-  // Po inicializácii prefiltrujeme zákazníkov podľa vybranej firmy
   const cId = document.getElementById("companySelect").value;
   filterClientsForCompany(cId);
 }

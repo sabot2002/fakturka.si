@@ -5,149 +5,36 @@
     <title>Nastavenia | Fakturka.si</title>
     <link rel="stylesheet" href="/navbar.css" />
     <style>
-      body {
-        font-family: -apple-system, sans-serif;
-        background-color: #f4f7f6;
-        margin: 0;
-        padding: 20px;
-      }
-      .content {
-        max-width: 800px;
-        background: white;
-        padding: 30px;
-        border-radius: 8px;
-        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
-        margin: 0 auto;
-      }
-      h1 {
-        margin-top: 0;
-        color: #333;
-      }
-      h3 {
-        color: #0056b3;
-        border-bottom: 1px solid #eee;
-        padding-bottom: 5px;
-        margin-top: 30px;
-      }
-      .form-group {
-        margin-bottom: 15px;
-      }
-      .form-group label {
-        display: block;
-        margin-bottom: 5px;
-        font-weight: bold;
-        color: #555;
-        font-size: 14px;
-      }
-      .form-group input,
-      .form-group select,
-      .form-group textarea {
-        width: 100%;
-        padding: 10px;
-        border: 1px solid #ccc;
-        border-radius: 4px;
-        box-sizing: border-box;
-        font-family: inherit;
-      }
-      .form-row {
-        display: flex;
-        gap: 15px;
-      }
-      .form-row .form-group {
-        flex: 1;
-      }
-      .checkbox-group {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        background: #fff3cd;
-        padding: 15px;
-        border-radius: 4px;
-        border: 1px solid #ffeeba;
-        margin-bottom: 20px;
-      }
-      .checkbox-group input {
-        width: 20px;
-        height: 20px;
-        cursor: pointer;
-        margin: 0;
-      }
-      .checkbox-group label {
-        margin-bottom: 0;
-        cursor: pointer;
-        color: #856404;
-        font-weight: bold;
-      }
+      body { font-family: -apple-system, sans-serif; background-color: #f4f7f6; margin: 0; padding: 20px; }
+      .content { max-width: 900px; background: white; padding: 30px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05); margin: 0 auto; }
+      h1 { margin-top: 0; color: #333; }
+      h3 { color: #0056b3; border-bottom: 1px solid #eee; padding-bottom: 5px; margin-top: 30px; }
+      .form-group { margin-bottom: 15px; }
+      .form-group label { display: block; margin-bottom: 5px; font-weight: bold; color: #555; font-size: 14px; }
+      .form-group input, .form-group select, .form-group textarea { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; font-family: inherit; }
+      .form-row { display: flex; gap: 15px; }
+      .form-row .form-group { flex: 1; }
+      
+      .years-group { display: flex; flex-wrap: wrap; gap: 15px; background: #eef2f5; padding: 15px; border-radius: 4px; border: 1px solid #dce4ec; margin-bottom: 20px; }
+      .years-group label { display: flex; align-items: center; gap: 5px; cursor: pointer; font-weight: bold; color: #2c3e50; margin: 0; }
+      .years-group input[type="checkbox"] { width: 18px; height: 18px; cursor: pointer; }
 
-      /* Štýl pre výber rokov */
-      .years-group {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 15px;
-        background: #eef2f5;
-        padding: 15px;
-        border-radius: 4px;
-        border: 1px solid #dce4ec;
-        margin-bottom: 20px;
-      }
-      .years-group label {
-        display: flex;
-        align-items: center;
-        gap: 5px;
-        cursor: pointer;
-        font-weight: bold;
-        color: #2c3e50;
-        margin: 0;
-      }
-      .years-group input[type="checkbox"] {
-        width: 18px;
-        height: 18px;
-        cursor: pointer;
-      }
-
-      .btn {
-        padding: 12px 20px;
-        border: none;
-        border-radius: 4px;
-        cursor: pointer;
-        font-weight: bold;
-        background: #0056b3;
-        color: white;
-        font-size: 16px;
-        width: 100%;
-        margin-top: 20px;
-      }
-      .company-selector-box {
-        background: #eef2f5;
-        padding: 15px;
-        border-radius: 6px;
-        margin-bottom: 25px;
-        border: 1px solid #dce4ec;
-      }
-      .user-row {
-        display: flex;
-        gap: 10px;
-        align-items: center;
-        margin-bottom: 10px;
-        background: #f8f9fa;
-        padding: 10px;
-        border-radius: 4px;
-        border: 1px solid #ddd;
-      }
-      .user-row span {
-        font-weight: bold;
-        min-width: 80px;
-        color: #0056b3;
-      }
+      .btn { padding: 12px 20px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; background: #0056b3; color: white; font-size: 16px; width: 100%; margin-top: 20px; }
+      .company-selector-box { background: #eef2f5; padding: 15px; border-radius: 6px; margin-bottom: 25px; border: 1px solid #dce4ec; }
+      
+      .user-card { background: #f8f9fa; padding: 15px; border-radius: 6px; border: 1px solid #ddd; margin-bottom: 15px; }
+      .user-card-header { display: flex; gap: 15px; align-items: center; margin-bottom: 10px; }
+      .user-card-header span { font-weight: bold; color: #0056b3; min-width: 70px; }
+      .user-card-body { display: flex; gap: 15px; }
+      .user-logo-section { margin-top: 10px; display: flex; gap: 20px; align-items: flex-start; background: #fff; padding: 10px; border-radius: 4px; border: 1px dashed #ccc; }
+      .user-logo-section img { max-height: 50px; display: none; border: 1px solid #ddd; padding: 3px; background: #fafafa; }
     </style>
   </head>
   <body>
     <div class="top-nav" id="mainTopNav">
       <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
       <div class="top-nav-links">
-        <a href="/dashboard.html">Dashboard</a>
-        <a href="/settings.html">Nastavenia</a>
-        <a href="/index.html" onclick="localStorage.clear()">Odhlásiť sa</a>
+        <!-- Odkazy sa generujú dynamicky cez navbar.js -->
       </div>
     </div>
 
@@ -155,167 +42,72 @@
       <h1>Nastavenia systému</h1>
 
       <div class="company-selector-box">
-        <label
-          style="
-            font-weight: bold;
-            color: #2c3e50;
-            margin-bottom: 10px;
-            display: block;
-          "
-          >Vyberte firmu pre úpravu špecifických nastavení:</label
-        >
-        <select
-          id="settingsCompanySelector"
-          style="
-            width: 100%;
-            padding: 10px;
-            border-radius: 4px;
-            border: 1px solid #ccc;
-            font-size: 16px;
-          "
-        >
+        <label style="font-weight: bold; color: #2c3e50; margin-bottom: 10px; display: block;">Vyberte firmu pre úpravu špecifických nastavení:</label>
+        <select id="settingsCompanySelector" style="width: 100%; padding: 10px; border-radius: 4px; border: 1px solid #ccc; font-size: 16px;">
           <option value="">-- Načítavam firmy... --</option>
         </select>
       </div>
 
       <form id="settingsForm">
-        <h3>Globálne nastavenia</h3>
+        
+        <!-- ============================================== -->
+        <!-- NASTAVENIA PRE FIRMU -->
+        <!-- ============================================== -->
+        <h3 id="specificSettingsTitle" style="color: #0056b3; margin-top: 0;">Nastavenia pre firmu</h3>
+
+        <div class="form-group">
+          <label>Názov XLSX súboru s položkami (napr. sklad_vertis.xlsx)</label>
+          <input type="text" id="itemsFileName" value="sablona-sklad.xlsx" placeholder="sablona-sklad.xlsx" />
+        </div>
+
+        <div class="form-group">
+          <label>Hlavný užívateľ firmy (podpis na faktúre)</label>
+          <select id="mainUserId"></select>
+        </div>
+
+        <label style="font-weight: bold; color: #555; font-size: 14px; display: block; margin-bottom: 5px;">Zobrazovať dokumenty z rokov:</label>
+        <div class="years-group" id="yearsContainer"></div>
+
         <div class="form-row">
-          <div class="form-group">
-            <label>Farba horného panela</label
-            ><input
-              type="color"
-              id="topBarColor"
-              value="#2c3e50"
-              style="height: 45px; padding: 5px"
-            />
-          </div>
-          <div class="form-group">
-            <label>Automatické odhlásenie Administrátora (s)</label
-            ><input type="number" id="adminTimeout" value="60" />
-          </div>
+          <div class="form-group"><label>Spôsob platby (CP)</label><input type="text" id="cpPaymentMethod" /></div>
+          <div class="form-group"><label>Platnosť CP (dni)</label><input type="number" id="cpValidityDays" value="15" /></div>
+          <div class="form-group"><label>Formát dátumu</label><input type="text" id="dateFormat" value="DD.MM.YYYY" /></div>
+        </div>
+
+        <div class="form-group">
+          <label>Vlastný text na konci ponuky</label>
+          <textarea id="customText" style="height: 60px;"></textarea>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group"><label>Spôsob platby (Faktúra)</label><input type="text" id="faPaymentMethod" /></div>
+          <div class="form-group"><label>Splatnosť faktúry (dni)</label><input type="number" id="faDueDays" value="15" /></div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group"><label>Konštantný symbol</label><input type="text" id="constantSymbol" value="0008" /></div>
+          <div class="form-group"><label>Pätička faktúry</label><input type="text" id="invoiceFooterText" value="Faktúra slúži zároveň ako dodací list" /></div>
+        </div>
+
+        <!-- ============================================== -->
+        <!-- GLOBÁLNE NASTAVENIA -->
+        <!-- ============================================== -->
+        <h3>Globálne nastavenia</h3>
+        
+        <div class="form-row">
+          <div class="form-group"><label>Farba horného panela</label><input type="color" id="topBarColor" value="#2c3e50" style="height: 45px; padding: 5px" /></div>
+          <div class="form-group"><label>Automatické odhlásenie Administrátora (s)</label><input type="number" id="adminTimeout" value="60" /></div>
         </div>
 
         <h3>Farby čísel dokumentov</h3>
         <div class="form-row">
-          <div class="form-group">
-            <label>Farba CP (Cenová ponuka)</label
-            ><input
-              type="color"
-              id="docColorCP"
-              value="#28a745"
-              style="height: 45px; padding: 5px"
-            />
-          </div>
-          <div class="form-group">
-            <label>Farba ZP (Zálohová faktúra)</label
-            ><input
-              type="color"
-              id="docColorZP"
-              value="#0056b3"
-              style="height: 45px; padding: 5px"
-            />
-          </div>
-          <div class="form-group">
-            <label>Farba PP (Vyúčtovacia faktúra)</label
-            ><input
-              type="color"
-              id="docColorPP"
-              value="#dc3545"
-              style="height: 45px; padding: 5px"
-            />
-          </div>
+          <div class="form-group"><label>Farba CP (Cenová ponuka)</label><input type="color" id="docColorCP" value="#28a745" style="height: 45px; padding: 5px" /></div>
+          <div class="form-group"><label>Farba ZP (Zálohová faktúra)</label><input type="color" id="docColorZP" value="#0056b3" style="height: 45px; padding: 5px" /></div>
+          <div class="form-group"><label>Farba PP (Vyúčtovacia faktúra)</label><input type="color" id="docColorPP" value="#dc3545" style="height: 45px; padding: 5px" /></div>
         </div>
 
         <h3>Používatelia (USER_1, USER_2...)</h3>
         <div id="usersContainer"></div>
-
-        <h3 id="specificSettingsTitle" style="color: #0056b3">
-          Nastavenia pre vybranú firmu
-        </h3>
-
-        <div class="form-group">
-          <label>Názov XLSX súboru s položkami (napr. sklad_vertis.xlsx)</label>
-          <input
-            type="text"
-            id="itemsFileName"
-            value="sablona-sklad.xlsx"
-            placeholder="sablona-sklad.xlsx"
-          />
-        </div>
-
-        <!-- Výber konkrétnych rokov -->
-        <label
-          style="
-            font-weight: bold;
-            color: #555;
-            font-size: 14px;
-            display: block;
-            margin-bottom: 5px;
-          "
-          >Zobrazovať dokumenty z rokov:</label
-        >
-        <div class="years-group" id="yearsContainer">
-          <!-- Dynamicky generované checkboxy -->
-        </div>
-
-        <div id="companySpecificFields">
-          <div class="form-row">
-            <div class="form-group">
-              <label>Kontaktná osoba</label
-              ><input type="text" id="cpContactPerson" />
-            </div>
-            <div class="form-group">
-              <label>Telefón</label><input type="text" id="cpContactPhone" />
-            </div>
-            <div class="form-group">
-              <label>E-mail</label><input type="text" id="cpContactEmail" />
-            </div>
-          </div>
-          <div class="form-row">
-            <div class="form-group">
-              <label>Spôsob platby (CP)</label
-              ><input type="text" id="cpPaymentMethod" />
-            </div>
-            <div class="form-group">
-              <label>Platnosť CP (dni)</label
-              ><input type="number" id="cpValidityDays" value="15" />
-            </div>
-            <div class="form-group">
-              <label>Formát dátumu</label
-              ><input type="text" id="dateFormat" value="DD.MM.YYYY" />
-            </div>
-          </div>
-          <div class="form-group">
-            <label>Vlastný text na konci ponuky</label
-            ><textarea id="customText"></textarea>
-          </div>
-
-          <div class="form-row">
-            <div class="form-group">
-              <label>Spôsob platby (Faktúra)</label
-              ><input type="text" id="faPaymentMethod" />
-            </div>
-            <div class="form-group">
-              <label>Splatnosť faktúry (dni)</label
-              ><input type="number" id="faDueDays" value="15" />
-            </div>
-          </div>
-          <div class="form-row">
-            <div class="form-group">
-              <label>Konštantný symbol</label
-              ><input type="text" id="constantSymbol" value="0008" />
-            </div>
-            <div class="form-group">
-              <label>Pätička faktúry</label
-              ><input
-                type="text"
-                id="invoiceFooterText"
-                value="Faktúra slúži zároveň ako dodací list"
-              />
-            </div>
-          </div>
-        </div>
 
         <button type="submit" class="btn">Uložiť všetky nastavenia</button>
       </form>
@@ -326,57 +118,67 @@
       let globalSettings = {};
       let allCompanies = [];
       let availableUserKeys = [];
-      let availableYears = []; // NOVÉ: Sem sa uložia roky zo servera
+      let availableYears = [];
+      let tempUserLogos = {}; // Dočasné úložisko pre nahraté logá pred uložením
 
       window.onload = () => {
         Promise.all([
           fetch("/api/companies").then((res) => res.json()),
           fetch("/api/settings").then((res) => res.json()),
           fetch("/api/system/users").then((res) => res.json()),
-          fetch("/api/documents/years").then((res) => res.json()), // NOVÉ: Načítame dostupné roky
+          fetch("/api/documents/years").then((res) => res.json())
         ]).then(([companies, settings, userKeys, years]) => {
           allCompanies = companies;
           globalSettings = settings;
           availableUserKeys = userKeys;
-          availableYears = years; // Uložíme roky
+          availableYears = years;
 
-          const settingsSelector = document.getElementById(
-            "settingsCompanySelector",
-          );
-          companies.forEach((c) => {
-            settingsSelector.innerHTML += `<option value="${c.id}">${c.name}</option>`;
-          });
+          const settingsSelector = document.getElementById("settingsCompanySelector");
+          companies.forEach((c) => { settingsSelector.innerHTML += `<option value="${c.id}">${c.name}</option>`; });
 
-          document.getElementById("topBarColor").value =
-            settings.topBarColor || "#2c3e50";
-          document.getElementById("adminTimeout").value =
-            settings.adminTimeout || 60;
-          document.getElementById("docColorCP").value =
-            settings.docColorCP || "#28a745";
-          document.getElementById("docColorZP").value =
-            settings.docColorZP || "#0056b3";
-          document.getElementById("docColorPP").value =
-            settings.docColorPP || "#dc3545";
+          document.getElementById("topBarColor").value = settings.topBarColor || "#2c3e50";
+          document.getElementById("adminTimeout").value = settings.adminTimeout || 60;
+          document.getElementById("docColorCP").value = settings.docColorCP || "#28a745";
+          document.getElementById("docColorZP").value = settings.docColorZP || "#0056b3";
+          document.getElementById("docColorPP").value = settings.docColorPP || "#dc3545";
 
-          if (settings.topBarColor)
-            document.getElementById("mainTopNav").style.backgroundColor =
-              settings.topBarColor;
+          if (settings.topBarColor) document.getElementById("mainTopNav").style.backgroundColor = settings.topBarColor;
 
           const usersContainer = document.getElementById("usersContainer");
           if (availableUserKeys.length === 0) {
-            usersContainer.innerHTML =
-              "<p>V .env súbore nie sú definovaní žiadni používatelia (USER_X_PASSWORD).</p>";
+            usersContainer.innerHTML = "<p>V .env súbore nie sú definovaní žiadni používatelia (USER_X_PASSWORD).</p>";
           } else {
             availableUserKeys.forEach((key) => {
-              const uSet =
-                settings.users && settings.users[key]
-                  ? settings.users[key]
-                  : { name: "", nickname: "" };
+              const uSet = settings.users && settings.users[key] ? settings.users[key] : { name: "", nickname: "", contactPerson: "", phone: "", email: "", useCustomLogo: false, customLogoBase64: "" };
+              
+              // Uložíme si existujúce logo do dočasnej pamäte
+              tempUserLogos[key] = uSet.customLogoBase64 || "";
+
               usersContainer.innerHTML += `
-                <div class="user-row">
-                  <span>${key}</span>
-                  <input type="text" id="userName_${key}" placeholder="Meno a Priezvisko" value="${uSet.name}" style="flex:2;">
-                  <input type="text" id="userNick_${key}" placeholder="Prezývka (na prihlásenie)" value="${uSet.nickname}" style="flex:1;">
+                <div class="user-card">
+                  <div class="user-card-header">
+                    <span>${key}</span>
+                    <input type="text" id="userName_${key}" placeholder="Meno a Priezvisko" value="${uSet.name}" style="flex:2;">
+                    <input type="text" id="userNick_${key}" placeholder="Prezývka (login)" value="${uSet.nickname}" style="flex:1;">
+                  </div>
+                  <div class="user-card-body">
+                    <input type="text" id="userContact_${key}" placeholder="Kontaktná osoba" value="${uSet.contactPerson || ''}" style="flex:1;">
+                    <input type="text" id="userPhone_${key}" placeholder="Telefón" value="${uSet.phone || ''}" style="flex:1;">
+                    <input type="text" id="userEmail_${key}" placeholder="E-mail" value="${uSet.email || ''}" style="flex:1;">
+                  </div>
+                  <div class="user-logo-section">
+                    <div style="flex:1;">
+                        <label style="font-size:12px; margin-bottom:2px;">Vlastné logo (Prepíše firemné logo)</label>
+                        <input type="file" id="userLogoFile_${key}" accept="image/*" onchange="handleUserLogoUpload(event, '${key}')" style="padding:3px; font-size:12px;">
+                        <div style="display:flex; align-items:center; margin-top:5px;">
+                            <input type="checkbox" id="useUserLogo_${key}" ${uSet.useCustomLogo ? "checked" : ""} style="width:15px; height:15px; margin-right:5px; cursor:pointer;">
+                            <label for="useUserLogo_${key}" style="font-weight:normal; margin:0; font-size:13px; cursor:pointer;">Použiť vlastné logo</label>
+                        </div>
+                    </div>
+                    <div>
+                        <img id="userLogoPreview_${key}" src="${uSet.customLogoBase64 || ''}" style="${uSet.customLogoBase64 ? 'display:block;' : 'display:none;'}">
+                    </div>
+                  </div>
                 </div>
               `;
             });
@@ -389,107 +191,86 @@
         });
       };
 
+      function handleUserLogoUpload(event, key) {
+        const file = event.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function(e) {
+          tempUserLogos[key] = e.target.result;
+          const preview = document.getElementById(`userLogoPreview_${key}`);
+          preview.src = e.target.result;
+          preview.style.display = "block";
+          // Automaticky zaškrtneme "Použiť vlastné logo", ak ho nahrali
+          document.getElementById(`useUserLogo_${key}`).checked = true;
+        };
+        reader.readAsDataURL(file);
+      }
+
       function loadCompanySpecificSettings(companyId) {
-        const comp = allCompanies.find(
-          (c) => String(c.id) === String(companyId),
-        );
-        document.getElementById("specificSettingsTitle").textContent = comp
-          ? `Nastavenia pre firmu: ${comp.name}`
-          : "Nastavenia pre vybranú firmu";
+        const comp = allCompanies.find((c) => String(c.id) === String(companyId));
+        document.getElementById("specificSettingsTitle").textContent = comp ? `Nastavenia pre firmu: ${comp.name}` : "Nastavenia pre firmu";
 
-        const cSet =
-          globalSettings.perCompany && globalSettings.perCompany[companyId]
-            ? globalSettings.perCompany[companyId]
-            : {};
+        const cSet = globalSettings.perCompany && globalSettings.perCompany[companyId] ? globalSettings.perCompany[companyId] : {};
 
-        document.getElementById("itemsFileName").value =
-          cSet.itemsFileName || "sablona-sklad.xlsx";
-
-        // NOVÉ: Generovanie rokov z availableYears
-        let visibleYears = cSet.visibleYears || [
-          new Date().getFullYear().toString(),
-        ]; // Predvolene len aktuálny rok
+        document.getElementById("itemsFileName").value = cSet.itemsFileName || "sablona-sklad.xlsx";
+        
+        const mainUserSelect = document.getElementById("mainUserId");
+        mainUserSelect.innerHTML = '<option value="">-- Žiadny (použije sa aktuálne prihlásený) --</option>';
+        availableUserKeys.forEach(key => {
+            const uSet = globalSettings.users && globalSettings.users[key] ? globalSettings.users[key] : {};
+            const displayName = uSet.name ? `${uSet.name} (${key})` : key;
+            const isSelected = cSet.mainUserId === key ? "selected" : "";
+            mainUserSelect.innerHTML += `<option value="${key}" ${isSelected}>${displayName}</option>`;
+        });
+        
+        let visibleYears = cSet.visibleYears || [new Date().getFullYear().toString()];
         let yearsHtml = "";
-
-        availableYears.forEach((y) => {
-          const isChecked = visibleYears.includes(y.toString())
-            ? "checked"
-            : "";
-          yearsHtml += `<label><input type="checkbox" class="year-cb" value="${y}" ${isChecked}> ${y}</label>`;
+        availableYears.forEach(y => {
+            const isChecked = visibleYears.includes(y.toString()) ? "checked" : "";
+            yearsHtml += `<label><input type="checkbox" class="year-cb" value="${y}" ${isChecked}> ${y}</label>`;
         });
         document.getElementById("yearsContainer").innerHTML = yearsHtml;
 
-        document.getElementById("cpContactPerson").value =
-          cSet.cpContactPerson || "";
-        document.getElementById("cpContactPhone").value =
-          cSet.cpContactPhone || "";
-        document.getElementById("cpContactEmail").value =
-          cSet.cpContactEmail || "";
-        document.getElementById("cpPaymentMethod").value =
-          cSet.cpPaymentMethod || "Prevodom";
-        document.getElementById("cpValidityDays").value =
-          cSet.cpValidityDays || 15;
-        document.getElementById("dateFormat").value =
-          cSet.dateFormat || "DD.MM.YYYY";
+        document.getElementById("cpPaymentMethod").value = cSet.cpPaymentMethod || "Prevodom";
+        document.getElementById("cpValidityDays").value = cSet.cpValidityDays || 15;
+        document.getElementById("dateFormat").value = cSet.dateFormat || "DD.MM.YYYY";
         document.getElementById("customText").value = cSet.customText || "";
-        document.getElementById("faPaymentMethod").value =
-          cSet.faPaymentMethod || "Prevodom";
+        document.getElementById("faPaymentMethod").value = cSet.faPaymentMethod || "Prevodom";
         document.getElementById("faDueDays").value = cSet.faDueDays || 15;
-        document.getElementById("constantSymbol").value =
-          cSet.constantSymbol || "0008";
-        document.getElementById("invoiceFooterText").value =
-          cSet.invoiceFooterText || "Faktúra slúži zároveň ako dodací list";
+        document.getElementById("constantSymbol").value = cSet.constantSymbol || "0008";
+        document.getElementById("invoiceFooterText").value = cSet.invoiceFooterText || "Faktúra slúži zároveň ako dodací list";
       }
 
-      document
-        .getElementById("settingsCompanySelector")
-        .addEventListener("change", (e) => {
+      document.getElementById("settingsCompanySelector").addEventListener("change", (e) => {
           loadCompanySpecificSettings(e.target.value);
-        });
+      });
 
-      document
-        .getElementById("settingsForm")
-        .addEventListener("submit", (e) => {
+      document.getElementById("settingsForm").addEventListener("submit", (e) => {
           e.preventDefault();
-          const selectedCompanyId = document.getElementById(
-            "settingsCompanySelector",
-          ).value;
+          const selectedCompanyId = document.getElementById("settingsCompanySelector").value;
           if (!selectedCompanyId) return alert("Najprv vyberte firmu.");
 
-          globalSettings.topBarColor =
-            document.getElementById("topBarColor").value;
-          globalSettings.adminTimeout =
-            parseInt(document.getElementById("adminTimeout").value) || 60;
-          globalSettings.docColorCP =
-            document.getElementById("docColorCP").value;
-          globalSettings.docColorZP =
-            document.getElementById("docColorZP").value;
-          globalSettings.docColorPP =
-            document.getElementById("docColorPP").value;
+          globalSettings.topBarColor = document.getElementById("topBarColor").value;
+          globalSettings.adminTimeout = parseInt(document.getElementById("adminTimeout").value) || 60;
+          globalSettings.docColorCP = document.getElementById("docColorCP").value;
+          globalSettings.docColorZP = document.getElementById("docColorZP").value;
+          globalSettings.docColorPP = document.getElementById("docColorPP").value;
 
-          // Zozbieranie zaškrtnutých rokov
-          const selectedYears = Array.from(
-            document.querySelectorAll(".year-cb:checked"),
-          ).map((cb) => cb.value);
+          const selectedYears = Array.from(document.querySelectorAll(".year-cb:checked")).map(cb => cb.value);
 
           if (!globalSettings.perCompany) globalSettings.perCompany = {};
           globalSettings.perCompany[selectedCompanyId] = {
             itemsFileName: document.getElementById("itemsFileName").value,
-            visibleYears: selectedYears, // Uložíme pole rokov
-            cpContactPerson: document.getElementById("cpContactPerson").value,
-            cpContactPhone: document.getElementById("cpContactPhone").value,
-            cpContactEmail: document.getElementById("cpContactEmail").value,
+            mainUserId: document.getElementById("mainUserId").value,
+            visibleYears: selectedYears,
             cpPaymentMethod: document.getElementById("cpPaymentMethod").value,
-            cpValidityDays:
-              parseInt(document.getElementById("cpValidityDays").value) || 15,
+            cpValidityDays: parseInt(document.getElementById("cpValidityDays").value) || 15,
             dateFormat: document.getElementById("dateFormat").value,
             customText: document.getElementById("customText").value,
             faPaymentMethod: document.getElementById("faPaymentMethod").value,
-            faDueDays:
-              parseInt(document.getElementById("faDueDays").value) || 15,
+            faDueDays: parseInt(document.getElementById("faDueDays").value) || 15,
             constantSymbol: document.getElementById("constantSymbol").value,
-            invoiceFooterText:
-              document.getElementById("invoiceFooterText").value,
+            invoiceFooterText: document.getElementById("invoiceFooterText").value,
           };
 
           if (!globalSettings.users) globalSettings.users = {};
@@ -497,6 +278,11 @@
             globalSettings.users[key] = {
               name: document.getElementById(`userName_${key}`).value,
               nickname: document.getElementById(`userNick_${key}`).value,
+              contactPerson: document.getElementById(`userContact_${key}`).value,
+              phone: document.getElementById(`userPhone_${key}`).value,
+              email: document.getElementById(`userEmail_${key}`).value,
+              useCustomLogo: document.getElementById(`useUserLogo_${key}`).checked,
+              customLogoBase64: tempUserLogos[key] || ""
             };
           });
 
@@ -504,17 +290,15 @@
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(globalSettings),
-          })
-            .then((res) => res.json())
-            .then((data) => {
+          }).then((res) => res.json()).then((data) => {
               if (data.success) {
                 alert("Nastavenia boli uložené!");
                 window.location.reload();
               } else {
                 alert("Chyba: " + data.error);
               }
-            });
-        });
+          });
+      });
     </script>
   </body>
 </html>

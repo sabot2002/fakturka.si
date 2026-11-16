@@ -44,10 +44,11 @@ function loadSklad(companyId = null) {
 }
 
 function loadSavedDocument(id, asInvoice = false) {
-  fetch(`/api/documents/${id}`)
+  // OPRAVA: Pridané "return", aby sme na túto funkciu vedeli počkať v quotation_main.js
+  return fetch(`/api/documents/${id}`)
     .then((res) => res.json())
     .then((doc) => {
-      // OPRAVA: Kontrola, či server nevrátil chybu (napr. 404)
+      // Kontrola, či server nevrátil chybu (napr. 404)
       if (doc.error) {
         alert("Chyba pri načítavaní dokumentu: " + doc.error);
         window.location.href = "/dashboard.html";
@@ -156,12 +157,20 @@ function loadSavedDocument(id, asInvoice = false) {
         doc.showFinalRecipient === true || doc.showFinalRecipient === "true";
 
       updatePreviewsFromData();
+
+      // OPRAVA DÁTUMOV:
+      // Dátum vystavenia a dodania skopírujeme VŽDY (aby nová faktúra mala dátum z CP)
       if (doc.issueDate)
         document.getElementById("issueDate").value = doc.issueDate;
       if (doc.deliveryDate)
         document.getElementById("deliveryDate").value = doc.deliveryDate;
-      if (doc.validUntil)
-        document.getElementById("validUntil").value = doc.validUntil;
+
+      // Dátum splatnosti (validUntil) NEKOPÍRUJEME, ak ide o novú faktúru.
+      // Ten sa vypočíta podľa nastavení v setDefaultDates()
+      if (!asInvoice) {
+        if (doc.validUntil)
+          document.getElementById("validUntil").value = doc.validUntil;
+      }
 
       document.getElementById("itemsBody").innerHTML = "";
       let items = [];
