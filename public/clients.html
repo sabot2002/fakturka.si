@@ -92,6 +92,22 @@
         border-bottom: 1px solid #eee;
         padding-bottom: 5px;
       }
+      .company-checkboxes {
+        display: flex;
+        gap: 15px;
+        flex-wrap: wrap;
+        background: #f8f9fa;
+        padding: 15px;
+        border-radius: 4px;
+        border: 1px solid #ddd;
+      }
+      .company-checkboxes label {
+        font-weight: normal;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        gap: 5px;
+      }
     </style>
   </head>
   <body>
@@ -170,18 +186,27 @@
           </div>
         </div>
 
-        <button type="submit" class="btn btn-success" id="submitBtn">
-          Uložiť zákazníka
-        </button>
-        <button
-          type="button"
-          class="btn btn-secondary"
-          id="cancelEditBtn"
-          style="display: none"
-          onclick="resetForm()"
-        >
-          Zrušiť úpravy
-        </button>
+        <h3 style="margin-top: 20px; font-size: 16px">
+          Priradiť k firmám (Ak nevyberiete žiadnu, zobrazí sa všetkým)
+        </h3>
+        <div class="company-checkboxes" id="companiesContainer">
+          <!-- Načítané dynamicky -->
+        </div>
+
+        <div style="margin-top: 20px; display: flex; gap: 10px">
+          <button type="submit" class="btn btn-success" id="submitBtn">
+            Uložiť zákazníka
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary"
+            id="cancelEditBtn"
+            style="display: none"
+            onclick="resetForm()"
+          >
+            Zrušiť úpravy
+          </button>
+        </div>
       </form>
     </div>
 
@@ -194,6 +219,7 @@
             <th>IČO</th>
             <th>DIČ</th>
             <th>Mesto</th>
+            <th>Priradené firmám</th>
             <th>Akcia</th>
           </tr>
         </thead>
@@ -203,6 +229,32 @@
 
     <script src="/navbar.js"></script>
     <script>
+      let allCompanies = [];
+
+      window.onload = () => {
+        fetch("/api/companies")
+          .then((res) => res.json())
+          .then((companies) => {
+            allCompanies = companies;
+            renderCompanyCheckboxes([]);
+            loadClients();
+          });
+      };
+
+      function renderCompanyCheckboxes(selectedIds) {
+        const container = document.getElementById("companiesContainer");
+        container.innerHTML = "";
+        allCompanies.forEach((c) => {
+          const isChecked = selectedIds.includes(String(c.id)) ? "checked" : "";
+          container.innerHTML += `
+                <label>
+                    <input type="checkbox" class="company-checkbox" value="${c.id}" ${isChecked}>
+                    ${c.name}
+                </label>
+            `;
+        });
+      }
+
       function loadClients() {
         fetch("/api/clients")
           .then((res) => res.json())
@@ -210,12 +262,26 @@
             const tbody = document.getElementById("clientsBody");
             tbody.innerHTML = "";
             data.forEach((c) => {
+              const allowed = c.allowedCompanies || [];
+              let compNames = "Všetky";
+              if (allowed.length > 0) {
+                compNames = allowed
+                  .map((id) => {
+                    const comp = allCompanies.find(
+                      (comp) => String(comp.id) === String(id),
+                    );
+                    return comp ? comp.name : "Neznáma";
+                  })
+                  .join(", ");
+              }
+
               tbody.innerHTML += `
                         <tr>
                             <td><strong>${c.name}</strong></td>
                             <td>${c.ico || "-"}</td>
                             <td>${c.dic || "-"}</td>
                             <td>${c.city || "-"}</td>
+                            <td><span style="font-size:12px; color:#666;">${compNames}</span></td>
                             <td><button class="btn btn-warning btn-small" onclick='editClient(${JSON.stringify(c).replace(/'/g, "&#39;")})'>Upraviť</button></td>
                         </tr>
                     `;
@@ -234,12 +300,13 @@
         document.getElementById("cZip").value = client.zip || "";
         document.getElementById("cCountry").value =
           client.country || "Slovensko";
-
         document.getElementById("cFinalName").value = client.finalName || "";
         document.getElementById("cFinalAddress").value =
           client.finalAddress || "";
         document.getElementById("cFinalCity").value = client.finalCity || "";
         document.getElementById("cFinalZip").value = client.finalZip || "";
+
+        renderCompanyCheckboxes(client.allowedCompanies || []);
 
         document.getElementById("formTitle").textContent =
           "Upraviť zákazníka: " + client.name;
@@ -255,11 +322,16 @@
           "Pridať nového zákazníka";
         document.getElementById("submitBtn").textContent = "Uložiť zákazníka";
         document.getElementById("cancelEditBtn").style.display = "none";
+        renderCompanyCheckboxes([]);
       }
 
       document.getElementById("clientForm").addEventListener("submit", (e) => {
         e.preventDefault();
         const editId = document.getElementById("editClientId").value;
+
+        const selectedCompanies = Array.from(
+          document.querySelectorAll(".company-checkbox:checked"),
+        ).map((cb) => cb.value);
 
         const newClient = {
           name: document.getElementById("cName").value,
@@ -274,6 +346,7 @@
           finalAddress: document.getElementById("cFinalAddress").value,
           finalCity: document.getElementById("cFinalCity").value,
           finalZip: document.getElementById("cFinalZip").value,
+          allowedCompanies: selectedCompanies,
         };
 
         const method = editId ? "PUT" : "POST";
@@ -294,8 +367,6 @@
             }
           });
       });
-
-      loadClients();
     </script>
   </body>
 </html>

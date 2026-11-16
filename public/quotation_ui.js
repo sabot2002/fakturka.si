@@ -59,6 +59,11 @@ function selectItem(type, item) {
     document.getElementById("previewCompanyDetails").textContent =
       `IČO: ${item.ico || "-"} | DIČ: ${item.dic || "-"}`;
     closeModal("companyModal");
+
+    // Pri zmene firmy prefiltrujeme zákazníkov
+    if (typeof filterClientsForCompany === "function") {
+      filterClientsForCompany(item.id);
+    }
   }
   if (!currentSavedId) saveDraft();
 }
@@ -331,7 +336,6 @@ function preparePrint() {
     dateFormat,
   );
 
-  // OPRAVA: Dátum platnosti pre CP
   document.getElementById("p-date-issue-cp").textContent = formatDate(
     rawIssueDate,
     dateFormat,
@@ -347,11 +351,10 @@ function preparePrint() {
     allCompanies.find((c) => String(c.id) === String(cId));
 
   if (company) {
-    // OPRAVA: Načítame nastavenia pre konkrétnu firmu
     const cSet =
       appSettings.perCompany && appSettings.perCompany[company.id]
         ? appSettings.perCompany[company.id]
-        : appSettings; // Fallback na globálne, ak firma nemá vlastné
+        : appSettings;
 
     document.getElementById("p-company-name").textContent = company.name || "";
     document.getElementById("p-company-address").textContent =
@@ -386,7 +389,6 @@ function preparePrint() {
       company.bankConnection || "";
     document.getElementById("p-iban").textContent = company.iban || "";
 
-    // OPRAVA: Použijeme cSet (špecifické nastavenia firmy)
     document.getElementById("p-contact-person").textContent =
       cSet.cpContactPerson || "";
     document.getElementById("p-contact-phone").textContent =
@@ -398,7 +400,6 @@ function preparePrint() {
       docType === "CP"
         ? cSet.cpPaymentMethod || "Prevodom"
         : cSet.faPaymentMethod || "Prevodom";
-
     document.getElementById("p-payment-method-cp").textContent = paymentMethod;
     document.getElementById("p-payment-method-2").textContent = paymentMethod;
 
@@ -417,7 +418,6 @@ function preparePrint() {
       "none";
     document.getElementById("invoice-bank-block").style.display = "none";
 
-    // OPRAVA: Použijeme vlastný text z nastavení firmy
     const cSet =
       appSettings.perCompany && appSettings.perCompany[cId]
         ? appSettings.perCompany[cId]
@@ -441,7 +441,6 @@ function preparePrint() {
 
     document.getElementById("invoice-bank-block").style.display = "block";
 
-    // OPRAVA: Použijeme pätičku z nastavení firmy
     const cSet =
       appSettings.perCompany && appSettings.perCompany[cId]
         ? appSettings.perCompany[cId]

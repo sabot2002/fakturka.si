@@ -70,6 +70,7 @@
         width: 20px;
         height: 20px;
         cursor: pointer;
+        margin: 0;
       }
       .checkbox-group label {
         margin-bottom: 0;
@@ -77,6 +78,33 @@
         color: #856404;
         font-weight: bold;
       }
+
+      /* Štýl pre výber rokov */
+      .years-group {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 15px;
+        background: #eef2f5;
+        padding: 15px;
+        border-radius: 4px;
+        border: 1px solid #dce4ec;
+        margin-bottom: 20px;
+      }
+      .years-group label {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        cursor: pointer;
+        font-weight: bold;
+        color: #2c3e50;
+        margin: 0;
+      }
+      .years-group input[type="checkbox"] {
+        width: 18px;
+        height: 18px;
+        cursor: pointer;
+      }
+
       .btn {
         padding: 12px 20px;
         border: none;
@@ -154,8 +182,8 @@
         <h3>Globálne nastavenia</h3>
         <div class="form-row">
           <div class="form-group">
-            <label>Farba horného panela</label>
-            <input
+            <label>Farba horného panela</label
+            ><input
               type="color"
               id="topBarColor"
               value="#2c3e50"
@@ -163,16 +191,16 @@
             />
           </div>
           <div class="form-group">
-            <label>Automatické odhlásenie Administrátora (s)</label>
-            <input type="number" id="adminTimeout" value="60" />
+            <label>Automatické odhlásenie Administrátora (s)</label
+            ><input type="number" id="adminTimeout" value="60" />
           </div>
         </div>
 
         <h3>Farby čísel dokumentov</h3>
         <div class="form-row">
           <div class="form-group">
-            <label>Farba CP (Cenová ponuka)</label>
-            <input
+            <label>Farba CP (Cenová ponuka)</label
+            ><input
               type="color"
               id="docColorCP"
               value="#28a745"
@@ -180,8 +208,8 @@
             />
           </div>
           <div class="form-group">
-            <label>Farba ZP (Zálohová faktúra)</label>
-            <input
+            <label>Farba ZP (Zálohová faktúra)</label
+            ><input
               type="color"
               id="docColorZP"
               value="#0056b3"
@@ -189,8 +217,8 @@
             />
           </div>
           <div class="form-group">
-            <label>Farba PP (Vyúčtovacia faktúra)</label>
-            <input
+            <label>Farba PP (Vyúčtovacia faktúra)</label
+            ><input
               type="color"
               id="docColorPP"
               value="#dc3545"
@@ -214,6 +242,21 @@
             value="sablona-sklad.xlsx"
             placeholder="sablona-sklad.xlsx"
           />
+        </div>
+
+        <!-- Výber konkrétnych rokov -->
+        <label
+          style="
+            font-weight: bold;
+            color: #555;
+            font-size: 14px;
+            display: block;
+            margin-bottom: 5px;
+          "
+          >Zobrazovať dokumenty z rokov:</label
+        >
+        <div class="years-group" id="yearsContainer">
+          <!-- Dynamicky generované checkboxy -->
         </div>
 
         <div id="companySpecificFields">
@@ -283,16 +326,19 @@
       let globalSettings = {};
       let allCompanies = [];
       let availableUserKeys = [];
+      let availableYears = []; // NOVÉ: Sem sa uložia roky zo servera
 
       window.onload = () => {
         Promise.all([
           fetch("/api/companies").then((res) => res.json()),
           fetch("/api/settings").then((res) => res.json()),
           fetch("/api/system/users").then((res) => res.json()),
-        ]).then(([companies, settings, userKeys]) => {
+          fetch("/api/documents/years").then((res) => res.json()), // NOVÉ: Načítame dostupné roky
+        ]).then(([companies, settings, userKeys, years]) => {
           allCompanies = companies;
           globalSettings = settings;
           availableUserKeys = userKeys;
+          availableYears = years; // Uložíme roky
 
           const settingsSelector = document.getElementById(
             "settingsCompanySelector",
@@ -316,7 +362,6 @@
             document.getElementById("mainTopNav").style.backgroundColor =
               settings.topBarColor;
 
-          // Generovanie polí pre používateľov
           const usersContainer = document.getElementById("usersContainer");
           if (availableUserKeys.length === 0) {
             usersContainer.innerHTML =
@@ -359,6 +404,21 @@
 
         document.getElementById("itemsFileName").value =
           cSet.itemsFileName || "sablona-sklad.xlsx";
+
+        // NOVÉ: Generovanie rokov z availableYears
+        let visibleYears = cSet.visibleYears || [
+          new Date().getFullYear().toString(),
+        ]; // Predvolene len aktuálny rok
+        let yearsHtml = "";
+
+        availableYears.forEach((y) => {
+          const isChecked = visibleYears.includes(y.toString())
+            ? "checked"
+            : "";
+          yearsHtml += `<label><input type="checkbox" class="year-cb" value="${y}" ${isChecked}> ${y}</label>`;
+        });
+        document.getElementById("yearsContainer").innerHTML = yearsHtml;
+
         document.getElementById("cpContactPerson").value =
           cSet.cpContactPerson || "";
         document.getElementById("cpContactPhone").value =
@@ -407,9 +467,15 @@
           globalSettings.docColorPP =
             document.getElementById("docColorPP").value;
 
+          // Zozbieranie zaškrtnutých rokov
+          const selectedYears = Array.from(
+            document.querySelectorAll(".year-cb:checked"),
+          ).map((cb) => cb.value);
+
           if (!globalSettings.perCompany) globalSettings.perCompany = {};
           globalSettings.perCompany[selectedCompanyId] = {
             itemsFileName: document.getElementById("itemsFileName").value,
+            visibleYears: selectedYears, // Uložíme pole rokov
             cpContactPerson: document.getElementById("cpContactPerson").value,
             cpContactPhone: document.getElementById("cpContactPhone").value,
             cpContactEmail: document.getElementById("cpContactEmail").value,

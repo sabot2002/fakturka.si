@@ -29,7 +29,6 @@ window.onload = () => {
     document.getElementById("issueDate").valueAsDate = new Date();
     document.getElementById("deliveryDate").valueAsDate = new Date();
 
-    // Načítame všetky potrebné dáta naraz (vrátane nastavení)
     Promise.all([
       fetch("/api/companies").then((res) => res.json()),
       fetch("/api/clients").then((res) => res.json()),
@@ -43,23 +42,20 @@ window.onload = () => {
         appSettings = settings;
         customTextGlobal = settings.customText || "";
 
-        // Aplikujeme farbu horného panela
         if (settings.topBarColor) {
           const topNav = document.getElementById("mainTopNav");
           if (topNav) topNav.style.backgroundColor = settings.topBarColor;
         }
 
+        // Pri prvom načítaní zobrazíme len zákazníkov, ktorí sú povolení (ak nie je vybraná firma, zobrazia sa všetci)
         renderList("company", allCompanies);
         renderList("client", allClients);
 
-        // Zistíme, ktorú firmu použiť ako predvolenú
         const activeComp =
           urlCompanyId || settings.activeCompanyId || settings.defaultCompanyId;
 
-        // Načítame sklad pre správnu firmu
         loadSklad(activeComp);
 
-        // Spustíme editor
         initEditor(
           idParam,
           draftParam,
@@ -78,13 +74,11 @@ window.onload = () => {
     document.getElementById("pageTitle").textContent = "Chyba pri načítaní";
   }
 
-  // Zatváranie modálnych okien kliknutím mimo
   window.onclick = function (event) {
     if (event.target.classList.contains("modal"))
       event.target.style.display = "none";
   };
 
-  // Zatváranie dropdownu pre položky
   document.addEventListener("click", (e) => {
     const dropdown = document.getElementById("itemDropdown");
     if (
@@ -96,13 +90,29 @@ window.onload = () => {
   });
 };
 
-// UPRAVENÁ FUNKCIA pre loadSklad
+// NOVÉ: Filtrovanie zákazníkov podľa vybranej firmy
+function filterClientsForCompany(companyId) {
+  if (!companyId) {
+    // Ak nie je vybraná firma, zobrazíme všetkých
+    renderList("client", allClients);
+    return;
+  }
+
+  const filtered = allClients.filter((c) => {
+    // Ak zákazník nemá žiadne obmedzenie (allowedCompanies je prázdne alebo neexistuje), vidia ho všetci
+    if (!c.allowedCompanies || c.allowedCompanies.length === 0) return true;
+    // Inak ho vidí len firma, ktorá je v zozname
+    return c.allowedCompanies.includes(String(companyId));
+  });
+
+  renderList("client", filtered);
+}
+
 function loadSklad(companyId = null) {
   if (!companyId) {
     companyId = document.getElementById("companySelect").value;
   }
 
-  // Zistíme názov súboru z nastavení pre firmu
   let fileName = "sablona-sklad.xlsx";
   if (
     companyId &&
@@ -129,7 +139,7 @@ function loadSklad(companyId = null) {
         }
         return cleanItem;
       });
-      window.isSkladValid = true; // Povolí vytváranie
+      window.isSkladValid = true;
     })
     .catch((err) => {
       console.error(err);
@@ -182,7 +192,6 @@ function initEditor(
         if (zpDoc.parentDocument) {
           loadSavedDocument(zpDoc.parentDocument, true);
         } else {
-          // Kopírovanie položiek z voľnej ZP
           document.getElementById("companySelect").value =
             zpDoc.companyId || defaultCompanyId;
           document.getElementById("clientSelect").value = zpDoc.clientId || "";
@@ -305,6 +314,10 @@ function initEditor(
   } else {
     finalRecipientContainer.style.display = "none";
   }
+
+  // Po inicializácii prefiltrujeme zákazníkov podľa vybranej firmy
+  const cId = document.getElementById("companySelect").value;
+  filterClientsForCompany(cId);
 }
 
 function createInvoiceFromCP() {

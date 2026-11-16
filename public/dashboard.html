@@ -106,17 +106,18 @@
         padding: 10px 15px;
         border-radius: 6px;
         border: 1px solid #dce4ec;
+        gap: 15px;
       }
       .filter-bar input[type="checkbox"] {
         width: 18px;
         height: 18px;
-        margin-right: 10px;
         cursor: pointer;
       }
       .filter-bar label {
         font-weight: bold;
         cursor: pointer;
         color: #2c3e50;
+        margin: 0;
       }
       .content {
         background: white;
@@ -223,6 +224,16 @@
       .user-menu-container:hover .user-menu-content {
         display: block;
       }
+      .year-select-box {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-left: 20px;
+      }
+      .year-select-box span {
+        font-weight: bold;
+        font-size: 16px;
+      }
     </style>
   </head>
   <body>
@@ -233,7 +244,14 @@
           <select id="globalCompanySelect" onchange="changeActiveCompany()">
             <option value="">-- Vyberte firmu --</option>
           </select>
+
+          <!-- NOVÉ: Výber roka -->
+          <div class="year-select-box" id="yearSelectBox" style="display: none">
+            <span>Rok :</span>
+            <select id="globalYearSelect" onchange="loadDocuments()"></select>
+          </div>
         </div>
+
         <div
           style="display: flex; gap: 15px; font-size: 14px; align-items: center"
           id="topNavLinks"
@@ -316,9 +334,7 @@
           onchange="renderTable()"
           checked
         />
-        <label for="groupChainsToggle"
-          >Zoskupiť súvisiace dokumenty (Ponuka ➔ Záloha ➔ Faktúra)</label
-        >
+        <label for="groupChainsToggle">Zoskupiť súvisiace dokumenty</label>
       </div>
     </div>
 
@@ -362,9 +378,8 @@
         fetch("/api/auth/status")
           .then((res) => res.json())
           .then((data) => {
-            if (!data.loggedIn) {
-              window.location.href = "/index.html";
-            } else {
+            if (!data.loggedIn) window.location.href = "/index.html";
+            else {
               currentUser = data.user;
               if (currentUser) {
                 document.getElementById("userMenuContainer").style.display =
@@ -383,7 +398,6 @@
                     ).style.backgroundColor = settings.topBarColor;
                   checkAdminStatus();
                   loadCompanies();
-                  loadDocuments();
                 });
             }
           });
@@ -418,7 +432,7 @@
             alert(
               "Ste prihlásený ako Administrátor. Pre opustenie admin režimu sa musíte odhlásiť.",
             );
-            sessionStorage.setItem("adminPwd", "admin"); // Pseudo heslo
+            sessionStorage.setItem("adminPwd", "admin");
             checkAdminStatus();
             renderTable();
           }
@@ -426,7 +440,6 @@
           const newPwd = prompt("Zadajte ADMINISTRÁTORSKÉ heslo:");
           if (!newPwd) return;
 
-          // OPRAVA: Overenie hesla voči serveru
           fetch("/api/auth/verify-admin", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -444,7 +457,6 @@
                   renderTable();
                   alert("Administrátorský režim bol automaticky ukončený.");
                 }, timeoutSec * 1000);
-
                 checkAdminStatus();
                 renderTable();
               } else {
@@ -467,17 +479,53 @@
             });
             if (activeId) select.value = activeId;
             updateCreateLinks();
-            renderTable();
+
+            updateYearSelect();
+            loadDocuments();
           });
       }
 
       function changeActiveCompany() {
-        localStorage.setItem(
-          "activeCompanyId",
-          document.getElementById("globalCompanySelect").value,
-        );
+        const compId = document.getElementById("globalCompanySelect").value;
+        localStorage.setItem("activeCompanyId", compId);
         updateCreateLinks();
-        renderTable();
+        updateYearSelect();
+        loadDocuments();
+      }
+
+      // NOVÉ: Aktualizácia výberu rokov podľa nastavení firmy
+      function updateYearSelect() {
+        const compId = document.getElementById("globalCompanySelect").value;
+        const yearSelect = document.getElementById("globalYearSelect");
+        const yearBox = document.getElementById("yearSelectBox");
+
+        yearSelect.innerHTML = "";
+        let visibleYears = [];
+
+        if (
+          compId &&
+          appSettings.perCompany &&
+          appSettings.perCompany[compId] &&
+          appSettings.perCompany[compId].visibleYears
+        ) {
+          visibleYears = appSettings.perCompany[compId].visibleYears;
+        } else {
+          visibleYears = [new Date().getFullYear().toString()]; // Fallback len aktuálny rok
+        }
+
+        // Zoradíme od najnovšieho po najstarší
+        visibleYears.sort((a, b) => parseInt(b) - parseInt(a));
+
+        visibleYears.forEach((y) => {
+          yearSelect.innerHTML += `<option value="${y}">${y}</option>`;
+        });
+
+        // Ak je len jeden rok, dropdown skryjeme (aby tam zbytočne neprekážal)
+        if (visibleYears.length <= 1) {
+          yearBox.style.display = "none";
+        } else {
+          yearBox.style.display = "flex";
+        }
       }
 
       function updateCreateLinks() {
@@ -491,11 +539,16 @@
       }
 
       function loadDocuments() {
+        const compId = document.getElementById("globalCompanySelect").value;
+        const selectedYear =
+          document.getElementById("globalYearSelect").value ||
+          new Date().getFullYear();
+
         fetch("/api/clients")
           .then((res) => res.json())
           .then((clients) => {
             allClients = clients;
-            return fetch("/api/documents");
+            return fetch(`/api/documents?year=${selectedYear}`);
           })
           .then((res) => res.json())
           .then((docs) => {
@@ -572,8 +625,6 @@
         const isAdminMode =
           (currentUser && currentUser.isAdmin) ||
           sessionStorage.getItem("adminPwd");
-
-        // OPRAVA: ZP naviazaná na PP sa nedá odomknúť ani adminom
         const isZpWithPp = doc.number.includes("ZP") && hasPpChild;
         const canEditLock = isAdminMode && !isZpWithPp;
 
@@ -592,8 +643,6 @@
         }
 
         let actionBtns = `<a href="/quotation.html?id=${uniqueId}" class="btn btn-primary btn-small">Otvoriť</a>`;
-
-        // Ak je dokument zaplatený a máme admin práva, zobrazíme tlačidlo Vymazať
         const canDelete = isAdminMode || (!isLocked && !isPaid);
 
         if (canDelete) {
@@ -756,9 +805,8 @@
           confirmMsg = `POZOR: Tento dokument vytvoril používateľ "${createdBy}".\nNaozaj ho chcete vymazať?`;
         }
 
-        if (isPaid && !isAdminMode) {
+        if (isPaid && !isAdminMode)
           return alert("Zaplatený dokument nemožno vymazať bez admin režimu.");
-        }
 
         if (confirm(confirmMsg)) {
           const pwd = sessionStorage.getItem("adminPwd") || "";
