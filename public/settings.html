@@ -28,6 +28,10 @@
       .user-card-body { display: flex; gap: 15px; }
       .user-logo-section { margin-top: 10px; display: flex; gap: 20px; align-items: flex-start; background: #fff; padding: 10px; border-radius: 4px; border: 1px dashed #ccc; }
       .user-logo-section img { max-height: 50px; display: none; border: 1px solid #ddd; padding: 3px; background: #fafafa; }
+
+      .checkbox-group { display: flex; align-items: center; gap: 10px; background: #fff3cd; padding: 15px; border-radius: 4px; border: 1px solid #ffeeba; margin-bottom: 20px; margin-top: 20px; }
+      .checkbox-group input { width: 20px; height: 20px; cursor: pointer; margin: 0; }
+      .checkbox-group label { margin-bottom: 0; cursor: pointer; color: #856404; font-weight: bold; }
     </style>
   </head>
   <body>
@@ -106,6 +110,23 @@
           <div class="form-group"><label>Farba PP (Vyúčtovacia faktúra)</label><input type="color" id="docColorPP" value="#dc3545" style="height: 45px; padding: 5px" /></div>
         </div>
 
+        <div class="checkbox-group">
+          <input type="checkbox" id="testMode" checked />
+          <label for="testMode">Testovací režim (blokuje odosielanie API do Fakturuj.si)</label>
+        </div>
+        
+        <h3>Synchronizácia s Fakturuj.si</h3>
+        <div style="background: #eef2f5; padding: 15px; border-radius: 6px; border: 1px solid #dce4ec; margin-bottom: 20px;">
+            <p style="margin-top: 0; color: #555; font-size: 14px;">
+                Týmto odošlete vašich zákazníkov a položky z XLSX skladu do Fakturuj.si. 
+                <strong>Uistite sa, že máte vypnutý Testovací režim, inak sa nič neodošle.</strong>
+            </p>
+            <div style="display: flex; gap: 10px;">
+                <button type="button" class="btn" style="width: auto; margin-top: 0; background: #17a2b8;" onclick="syncToFakturuj('clients')">Synchronizovať kontakty</button>
+                <button type="button" class="btn" style="width: auto; margin-top: 0; background: #28a745;" onclick="syncToFakturuj('items')">Synchronizovať cenník (XLSX)</button>
+            </div>
+        </div>
+
         <h3>Používatelia (USER_1, USER_2...)</h3>
         <div id="usersContainer"></div>
 
@@ -119,7 +140,7 @@
       let allCompanies = [];
       let availableUserKeys = [];
       let availableYears = [];
-      let tempUserLogos = {}; // Dočasné úložisko pre nahraté logá pred uložením
+      let tempUserLogos = {};
 
       window.onload = () => {
         Promise.all([
@@ -141,6 +162,8 @@
           document.getElementById("docColorCP").value = settings.docColorCP || "#28a745";
           document.getElementById("docColorZP").value = settings.docColorZP || "#0056b3";
           document.getElementById("docColorPP").value = settings.docColorPP || "#dc3545";
+          
+          document.getElementById("testMode").checked = settings.testMode !== false;
 
           if (settings.topBarColor) document.getElementById("mainTopNav").style.backgroundColor = settings.topBarColor;
 
@@ -151,7 +174,6 @@
             availableUserKeys.forEach((key) => {
               const uSet = settings.users && settings.users[key] ? settings.users[key] : { name: "", nickname: "", contactPerson: "", phone: "", email: "", useCustomLogo: false, customLogoBase64: "" };
               
-              // Uložíme si existujúce logo do dočasnej pamäte
               tempUserLogos[key] = uSet.customLogoBase64 || "";
 
               usersContainer.innerHTML += `
@@ -200,7 +222,6 @@
           const preview = document.getElementById(`userLogoPreview_${key}`);
           preview.src = e.target.result;
           preview.style.display = "block";
-          // Automaticky zaškrtneme "Použiť vlastné logo", ak ho nahrali
           document.getElementById(`useUserLogo_${key}`).checked = true;
         };
         reader.readAsDataURL(file);
@@ -255,6 +276,8 @@
           globalSettings.docColorCP = document.getElementById("docColorCP").value;
           globalSettings.docColorZP = document.getElementById("docColorZP").value;
           globalSettings.docColorPP = document.getElementById("docColorPP").value;
+          
+          globalSettings.testMode = document.getElementById("testMode").checked;
 
           const selectedYears = Array.from(document.querySelectorAll(".year-cb:checked")).map(cb => cb.value);
 
@@ -299,6 +322,30 @@
               }
           });
       });
+      
+      async function syncToFakturuj(type) {
+        const selectedCompanyId = document.getElementById("settingsCompanySelector").value;
+        if (!selectedCompanyId) return alert("Najprv vyberte firmu.");
+
+        if (!confirm(`Naozaj chcete odoslať ${type === 'clients' ? 'kontakty' : 'cenník'} do Fakturuj.si pre túto firmu?`)) return;
+
+        try {
+            const response = await fetch(`/api/sync/${type}`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ companyId: selectedCompanyId })
+            });
+            const data = await response.json();
+            
+            if (data.success) {
+                alert(data.message);
+            } else {
+                alert("Chyba: " + data.error);
+            }
+        } catch (err) {
+            alert("Chyba pri komunikácii so serverom.");
+        }
+      }
     </script>
   </body>
 </html>

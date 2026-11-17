@@ -5,6 +5,7 @@ const path = require("path");
 const fs = require("fs");
 const xlsx = require("xlsx");
 const { XMLBuilder, XMLParser } = require("fast-xml-parser");
+const axios = require("axios");
 
 const app = express();
 const PORT = process.env.PORT || 8080;
@@ -28,10 +29,25 @@ const settingsPath = path.join(dataDir, "settings.json");
 if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir);
 
 const defaultSettings = {
-  defaultCompanyId: "", activeCompanyId: "", topBarColor: "#2c3e50", adminTimeout: 60, testMode: true,
+  defaultCompanyId: "", activeCompanyId: "", topBarColor: "#2c3e50", adminTimeout: 60, 
+  testMode: true,
   docColorCP: "#28a745", docColorZP: "#0056b3", docColorPP: "#dc3545", perCompany: {}, users: {}
 };
 if (!fs.existsSync(settingsPath)) fs.writeFileSync(settingsPath, JSON.stringify(defaultSettings, null, 2));
+
+// --- POMOCNÁ FUNKCIA PRE API ---
+const getApiConfig = (companyId) => {
+    const specificUrl = process.env[`API_URL_COMPANY_${companyId}`];
+    const specificKey = process.env[`API_KEY_COMPANY_${companyId}`];
+    const globalUrl = process.env.FAKTURUJ_API_URL;
+    const globalKey = process.env.FAKTURUJ_API_KEY;
+    const isDisabled = (val) => val === "none" || val === "disabled";
+
+    if (isDisabled(specificUrl) || isDisabled(specificKey)) return null;
+    if (specificUrl && specificKey) return { url: specificUrl, key: specificKey };
+    if (isDisabled(globalUrl) || isDisabled(globalKey)) return null;
+    return { url: globalUrl || null, key: globalKey || null };
+};
 
 // --- AUTENTIFIKÁCIA ---
 app.post("/api/auth/login", (req, res) => {
@@ -91,7 +107,6 @@ app.get("/api/auth/status", (req, res) => {
   res.json({ loggedIn: !!req.session.loggedIn, user: req.session.user || null });
 });
 
-// CHÝBAJÚCI ENDPOINT PRE OVERENIE ADMIN HESLA
 app.post("/api/auth/verify-admin", (req, res) => {
   const { password } = req.body;
   if (password === process.env.ADMIN_PASSWORD) {
@@ -113,24 +128,6 @@ app.get("/api/system/users", (req, res) => {
   res.json(keys.map(k => k.replace("_PASSWORD", "")));
 });
 
-app.get("/api/documents/years", (req, res) => {
-  try {
-    const baseDocsDir = path.join(dataDir, "documents");
-    if (!fs.existsSync(baseDocsDir)) return res.json([new Date().getFullYear().toString()]);
-    const years = fs.readdirSync(baseDocsDir).filter(f => {
-        const fullPath = path.join(baseDocsDir, f);
-        return fs.statSync(fullPath).isDirectory() && /^\d{4}$/.test(f);
-    });
-    const currentYear = new Date().getFullYear().toString();
-    const nextYear = (new Date().getFullYear() + 1).toString();
-    if (!years.includes(currentYear)) years.push(currentYear);
-    if (!years.includes(nextYear)) years.push(nextYear);
-    years.sort((a, b) => parseInt(b) - parseInt(a));
-    res.json(years);
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// --- NASTAVENIA ---
 app.get("/api/settings", (req, res) => res.json(JSON.parse(fs.readFileSync(settingsPath, "utf8"))));
 app.post("/api/settings", (req, res) => {
   try {
@@ -150,18 +147,9 @@ app.post("/api/settings", (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// --- API PRE FIRMY ---
 app.get("/api/company-api/:companyId", (req, res) => {
-  const companyId = req.params.companyId;
-  const specificUrl = process.env[`API_URL_COMPANY_${companyId}`];
-  const specificKey = process.env[`API_KEY_COMPANY_${companyId}`];
-  const globalUrl = process.env.FAKTURUJ_API_URL;
-  const globalKey = process.env.FAKTURUJ_API_KEY;
-  const isDisabled = (val) => val === "none" || val === "disabled";
-  if (isDisabled(specificUrl) || isDisabled(specificKey)) return res.json({ apiKey: null, apiUrl: null });
-  if (specificUrl && specificKey) return res.json({ apiKey: specificKey, apiUrl: specificUrl });
-  if (isDisabled(globalUrl) || isDisabled(globalKey)) return res.json({ apiKey: null, apiUrl: null });
-  res.json({ apiKey: globalKey || null, apiUrl: globalUrl || null });
+  const config = getApiConfig(req.params.companyId);
+  res.json({ apiKey: config ? config.key : null, apiUrl: config ? config.url : null });
 });
 
 // --- SKLAD (XLSX) ---
@@ -199,6 +187,17 @@ app.put("/api/clients/:id", (req, res) => {
     res.json({ success: true });
   } else res.status(404).json({ error: "Nenájdené" });
 });
+// NOVÉ: Endpoint na vymazanie klienta
+app.delete("/api/clients/:id", (req, res) => {
+  try {
+    let clients = JSON.parse(fs.readFileSync(clientsPath, "utf8"));
+    clients = clients.filter(c => String(c.id) !== String(req.params.id));
+    fs.writeFileSync(clientsPath, JSON.stringify(clients, null, 2));
+    res.json({ success: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
 
 app.get("/api/companies", (req, res) => res.json(JSON.parse(fs.readFileSync(companiesPath, "utf8"))));
 app.post("/api/companies", (req, res) => {
@@ -216,6 +215,143 @@ app.put("/api/companies/:id", (req, res) => {
     fs.writeFileSync(companiesPath, JSON.stringify(companies, null, 2));
     res.json({ success: true });
   } else res.status(404).json({ error: "Nenájdené" });
+});
+
+// ==========================================
+// --- SYNCHRONIZÁCIA S FAKTURUJ.SI ---
+// ==========================================
+
+app.post("/api/sync/clients", async (req, res) => {
+  try {
+    const { companyId } = req.body;
+    const apiConfig = getApiConfig(companyId);
+    
+    if (!apiConfig) {
+      return res.status(400).json({ error: "Pre túto firmu nie je nastavené API alebo je vypnuté." });
+    }
+
+    const fakturujCompanyId = process.env.FAKTURUJ_COMPANY_ID;
+    if (!fakturujCompanyId) {
+        return res.status(400).json({ error: "Chýba FAKTURUJ_COMPANY_ID v .env súbore." });
+    }
+
+    const isTestMode = JSON.parse(fs.readFileSync(settingsPath, "utf8")).testMode;
+    if (isTestMode) {
+      return res.json({ success: true, message: "Testovací režim: Odoslanie kontaktov do Fakturuj.si bolo zablokované. Simulácia prebehla úspešne." });
+    }
+
+    const clients = JSON.parse(fs.readFileSync(clientsPath, "utf8"));
+    let successCount = 0;
+    let errors = [];
+
+    for (const client of clients) {
+        try {
+            // Presná štruktúra podľa dokumentácie Fakturuj.si
+            const payload = {
+                companyId: fakturujCompanyId, // ID firmy z Fakturuj.si
+                companyName: client.name,     // Namiesto "name"
+                ico: client.ico || "",
+                dic: client.dic || "",
+                icDph: client.icDph || "",
+                email: "", // Ak by ste mali email, doplňte
+                street: client.address || "",
+                city: client.city || "",
+                postalCode: client.zip || "", // Namiesto "zip"
+                country: {
+                    name: "Slovakia",
+                    countryCode: "SK"
+                }
+            };
+
+            const baseUrl = apiConfig.url.replace(/\/$/, "");
+            const contactsEndpoint = `${baseUrl}/clients`; // Správny endpoint
+
+            await axios.post(contactsEndpoint, payload, {
+                headers: { "Authorization": `Bearer ${apiConfig.key}`, "Content-Type": "application/json" }
+            });
+            successCount++;
+        } catch (err) {
+            const exactError = err.response?.data ? JSON.stringify(err.response.data) : err.message;
+            console.error(`Chyba pri odosielaní klienta ${client.name}:`, exactError);
+            errors.push(`${client.name} (${exactError})`);
+        }
+    }
+
+    if (errors.length > 0) {
+        res.json({ success: false, message: `Synchronizovaných ${successCount} kontaktov. Chyby pri: ${errors.join(", ")}` });
+    } else {
+        res.json({ success: true, message: `Úspešne synchronizovaných ${successCount} kontaktov.` });
+    }
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post("/api/sync/items", async (req, res) => {
+    try {
+      const { companyId } = req.body;
+      const apiConfig = getApiConfig(companyId);
+      
+      if (!apiConfig) {
+        return res.status(400).json({ error: "Pre túto firmu nie je nastavené API." });
+      }
+  
+      const isTestMode = JSON.parse(fs.readFileSync(settingsPath, "utf8")).testMode;
+      if (isTestMode) {
+        return res.json({ success: true, message: "Testovací režim: Odoslanie cenníka do Fakturuj.si bolo zablokované." });
+      }
+  
+      const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+      let fileName = "sablona-sklad.xlsx";
+      if (companyId && settings.perCompany && settings.perCompany[companyId]) {
+        fileName = settings.perCompany[companyId].itemsFileName || "sablona-sklad.xlsx";
+      }
+  
+      const filePath = path.join(__dirname, fileName);
+      if (!fs.existsSync(filePath)) throw new Error(`Súbor "${fileName}" sa nenašiel.`);
+      
+      const workbook = xlsx.readFile(filePath);
+      const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+      const items = xlsx.utils.sheet_to_json(worksheet);
+      let successCount = 0;
+      let errors = [];
+  
+      for (const item of items) {
+          try {
+              const cena = parseFloat(String(item["Cena bez DPH *"]).replace(",", ".")) || 0;
+              const vat = parseFloat(item["DPH %"]) || 0;
+              
+              const payload = {
+                  name: item["Názov *"] || item["Názov"] || "Neznáma položka",
+                  code: item["Kód"] ? String(item["Kód"]) : "",
+                  price: cena,
+                  vat_rate: vat,
+                  unit: item["Merná jednotka"] || "ks",
+                  description: item["Popis"] || ""
+              };
+  
+              const baseUrl = apiConfig.url.replace(/\/$/, ""); // Odstráni lomítko na konci, ak tam je
+const contactsEndpoint = baseUrl.endsWith("/api/v2") ? `${baseUrl}/contacts` : `${baseUrl}/api/v2/contacts`;
+
+await axios.post(contactsEndpoint, payload, {
+    headers: { "Authorization": `Bearer ${apiConfig.key}`, "Content-Type": "application/json" }
+});
+              successCount++;
+          } catch (err) {
+              const exactError = err.response?.data ? JSON.stringify(err.response.data) : err.message;
+              console.error(`Chyba pri odosielaní položky ${item["Názov *"]}:`, exactError);
+              errors.push(`${item["Názov *"]} (${exactError})`);
+          }
+      }
+  
+      if (errors.length > 0) {
+        res.json({ success: false, message: `Synchronizovaných ${successCount} položiek. Chyby pri: ${errors.slice(0, 3).join(", ")}...` });
+      } else {
+        res.json({ success: true, message: `Úspešne synchronizovaných ${successCount} položiek.` });
+      }
+    } catch (e) {
+      res.status(500).json({ error: e.message });
+    }
 });
 
 // --- DOKUMENTY ---

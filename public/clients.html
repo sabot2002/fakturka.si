@@ -5,115 +5,32 @@
     <title>Zákazníci | Fakturka.si</title>
     <link rel="stylesheet" href="/navbar.css" />
     <style>
-      body {
-        font-family: -apple-system, sans-serif;
-        background-color: #f4f7f6;
-        padding: 20px;
-        margin: 0;
-      }
-      .header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 20px;
-      }
-      .card {
-        background: white;
-        padding: 20px;
-        border-radius: 8px;
-        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
-        margin-bottom: 20px;
-      }
-      .btn {
-        padding: 10px 15px;
-        border: none;
-        border-radius: 4px;
-        cursor: pointer;
-        text-decoration: none;
-        color: white;
-        font-weight: bold;
-      }
-      .btn-primary {
-        background: #0056b3;
-      }
-      .btn-secondary {
-        background: #6c757d;
-      }
-      .btn-success {
-        background: #28a745;
-      }
-      .btn-warning {
-        background: #ffc107;
-        color: #000;
-      }
-      .btn-small {
-        padding: 5px 10px;
-        font-size: 12px;
-      }
-      .form-row {
-        display: flex;
-        gap: 15px;
-        margin-bottom: 15px;
-      }
-      .form-group {
-        flex: 1;
-      }
-      .form-group label {
-        display: block;
-        margin-bottom: 5px;
-        font-weight: bold;
-        font-size: 14px;
-        color: #555;
-      }
-      .form-group input {
-        width: 100%;
-        padding: 8px;
-        border: 1px solid #ccc;
-        border-radius: 4px;
-        box-sizing: border-box;
-      }
-      table {
-        width: 100%;
-        border-collapse: collapse;
-      }
-      th,
-      td {
-        padding: 10px;
-        border-bottom: 1px solid #ddd;
-        text-align: left;
-        font-size: 14px;
-      }
-      th {
-        background-color: #f8f9fa;
-      }
-      h3 {
-        margin-top: 0;
-        color: #0056b3;
-        border-bottom: 1px solid #eee;
-        padding-bottom: 5px;
-      }
-      .company-checkboxes {
-        display: flex;
-        gap: 15px;
-        flex-wrap: wrap;
-        background: #f8f9fa;
-        padding: 15px;
-        border-radius: 4px;
-        border: 1px solid #ddd;
-      }
-      .company-checkboxes label {
-        font-weight: normal;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        gap: 5px;
-      }
+      body { font-family: -apple-system, sans-serif; background-color: #f4f7f6; padding: 20px; margin: 0; }
+      .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+      .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05); margin-bottom: 20px; }
+      .btn { padding: 10px 15px; border: none; border-radius: 4px; cursor: pointer; text-decoration: none; color: white; font-weight: bold; }
+      .btn-primary { background: #0056b3; }
+      .btn-secondary { background: #6c757d; }
+      .btn-success { background: #28a745; }
+      .btn-warning { background: #ffc107; color: #000; }
+      .btn-danger { background: #dc3545; }
+      .btn-small { padding: 5px 10px; font-size: 12px; }
+      .form-row { display: flex; gap: 15px; margin-bottom: 15px; }
+      .form-group { flex: 1; }
+      .form-group label { display: block; margin-bottom: 5px; font-weight: bold; font-size: 14px; color: #555; }
+      .form-group input { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { padding: 10px; border-bottom: 1px solid #ddd; text-align: left; font-size: 14px; }
+      th { background-color: #f8f9fa; }
+      h3 { margin-top: 0; color: #0056b3; border-bottom: 1px solid #eee; padding-bottom: 5px; }
+      .company-checkboxes { display: flex; gap: 15px; flex-wrap: wrap; background: #f8f9fa; padding: 15px; border-radius: 4px; border: 1px solid #ddd; }
+      .company-checkboxes label { font-weight: normal; cursor: pointer; display: flex; align-items: center; gap: 5px; }
     </style>
   </head>
   <body>
     <div class="top-nav">
       <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
-        <div class="top-nav-links">
+      <div class="top-nav-links">
         <!-- Odkazy sa generujú dynamicky cez navbar.js -->
       </div>
     </div>
@@ -128,75 +45,34 @@
       <form id="clientForm">
         <input type="hidden" id="editClientId" value="" />
         <div class="form-row">
-          <div class="form-group">
-            <label>Názov firmy / Meno *</label
-            ><input type="text" id="cName" required />
-          </div>
-          <div class="form-group">
-            <label>IČO</label><input type="text" id="cIco" />
-          </div>
-          <div class="form-group">
-            <label>DIČ</label><input type="text" id="cDic" />
-          </div>
-          <div class="form-group">
-            <label>IČ DPH</label><input type="text" id="cIcDph" />
-          </div>
+          <div class="form-group"><label>Názov firmy / Meno *</label><input type="text" id="cName" required /></div>
+          <div class="form-group"><label>IČO</label><input type="text" id="cIco" /></div>
+          <div class="form-group"><label>DIČ</label><input type="text" id="cDic" /></div>
+          <div class="form-group"><label>IČ DPH</label><input type="text" id="cIcDph" /></div>
         </div>
         <div class="form-row">
-          <div class="form-group">
-            <label>Adresa (ulica a číslo)</label
-            ><input type="text" id="cAddress" />
-          </div>
-          <div class="form-group">
-            <label>Mesto</label><input type="text" id="cCity" />
-          </div>
-          <div class="form-group">
-            <label>PSČ</label><input type="text" id="cZip" />
-          </div>
-          <div class="form-group">
-            <label>Krajina</label
-            ><input type="text" id="cCountry" value="Slovensko" />
-          </div>
+          <div class="form-group"><label>Adresa (ulica a číslo)</label><input type="text" id="cAddress" /></div>
+          <div class="form-group"><label>Mesto</label><input type="text" id="cCity" /></div>
+          <div class="form-group"><label>PSČ</label><input type="text" id="cZip" /></div>
+          <div class="form-group"><label>Krajina</label><input type="text" id="cCountry" value="Slovensko" /></div>
         </div>
 
-        <h3 style="margin-top: 20px; font-size: 16px">
-          Konečný príjemca (miesto dodania)
-        </h3>
+        <h3 style="margin-top: 20px; font-size: 16px">Konečný príjemca (miesto dodania)</h3>
         <div class="form-row">
-          <div class="form-group">
-            <label>Meno / Názov</label><input type="text" id="cFinalName" />
-          </div>
-          <div class="form-group">
-            <label>Adresa</label><input type="text" id="cFinalAddress" />
-          </div>
-          <div class="form-group">
-            <label>Mesto</label><input type="text" id="cFinalCity" />
-          </div>
-          <div class="form-group">
-            <label>PSČ</label><input type="text" id="cFinalZip" />
-          </div>
+          <div class="form-group"><label>Meno / Názov</label><input type="text" id="cFinalName" /></div>
+          <div class="form-group"><label>Adresa</label><input type="text" id="cFinalAddress" /></div>
+          <div class="form-group"><label>Mesto</label><input type="text" id="cFinalCity" /></div>
+          <div class="form-group"><label>PSČ</label><input type="text" id="cFinalZip" /></div>
         </div>
 
-        <h3 style="margin-top: 20px; font-size: 16px">
-          Priradiť k firmám (Ak nevyberiete žiadnu, zobrazí sa všetkým)
-        </h3>
+        <h3 style="margin-top: 20px; font-size: 16px">Priradiť k firmám (Ak nevyberiete žiadnu, zobrazí sa všetkým)</h3>
         <div class="company-checkboxes" id="companiesContainer">
           <!-- Načítané dynamicky -->
         </div>
 
         <div style="margin-top: 20px; display: flex; gap: 10px">
-          <button type="submit" class="btn btn-success" id="submitBtn">
-            Uložiť zákazníka
-          </button>
-          <button
-            type="button"
-            class="btn btn-secondary"
-            id="cancelEditBtn"
-            style="display: none"
-            onclick="resetForm()"
-          >
-            Zrušiť úpravy
-          </button>
+          <button type="submit" class="btn btn-success" id="submitBtn">Uložiť zákazníka</button>
+          <button type="button" class="btn btn-secondary" id="cancelEditBtn" style="display: none" onclick="resetForm()">Zrušiť úpravy</button>
         </div>
       </form>
     </div>
@@ -266,6 +142,7 @@
                   .join(", ");
               }
 
+              // PRIDANÉ TLAČIDLO VYMAZAŤ
               tbody.innerHTML += `
                         <tr>
                             <td><strong>${c.name}</strong></td>
@@ -273,11 +150,25 @@
                             <td>${c.dic || "-"}</td>
                             <td>${c.city || "-"}</td>
                             <td><span style="font-size:12px; color:#666;">${compNames}</span></td>
-                            <td><button class="btn btn-warning btn-small" onclick='editClient(${JSON.stringify(c).replace(/'/g, "&#39;")})'>Upraviť</button></td>
+                            <td style="display: flex; gap: 5px;">
+                                <button class="btn btn-warning btn-small" onclick='editClient(${JSON.stringify(c).replace(/'/g, "&#39;")})'>Upraviť</button>
+                                <button class="btn btn-danger btn-small" onclick="deleteClient('${c.id}', '${c.name.replace(/'/g, "\\'")}')">Vymazať</button>
+                            </td>
                         </tr>
                     `;
             });
           });
+      }
+
+      function deleteClient(id, name) {
+        if (confirm(`Naozaj chcete natrvalo vymazať zákazníka "${name}"?`)) {
+          fetch(`/api/clients/${id}`, { method: "DELETE" })
+            .then((res) => res.json())
+            .then((data) => {
+              if (data.success) loadClients();
+              else alert("Chyba pri mazaní zákazníka.");
+            });
+        }
       }
 
       function editClient(client) {
@@ -289,18 +180,15 @@
         document.getElementById("cAddress").value = client.address || "";
         document.getElementById("cCity").value = client.city || "";
         document.getElementById("cZip").value = client.zip || "";
-        document.getElementById("cCountry").value =
-          client.country || "Slovensko";
+        document.getElementById("cCountry").value = client.country || "Slovensko";
         document.getElementById("cFinalName").value = client.finalName || "";
-        document.getElementById("cFinalAddress").value =
-          client.finalAddress || "";
+        document.getElementById("cFinalAddress").value = client.finalAddress || "";
         document.getElementById("cFinalCity").value = client.finalCity || "";
         document.getElementById("cFinalZip").value = client.finalZip || "";
 
         renderCompanyCheckboxes(client.allowedCompanies || []);
 
-        document.getElementById("formTitle").textContent =
-          "Upraviť zákazníka: " + client.name;
+        document.getElementById("formTitle").textContent = "Upraviť zákazníka: " + client.name;
         document.getElementById("submitBtn").textContent = "Uložiť zmeny";
         document.getElementById("cancelEditBtn").style.display = "inline-block";
         window.scrollTo(0, 0);
@@ -309,8 +197,7 @@
       function resetForm() {
         document.getElementById("clientForm").reset();
         document.getElementById("editClientId").value = "";
-        document.getElementById("formTitle").textContent =
-          "Pridať nového zákazníka";
+        document.getElementById("formTitle").textContent = "Pridať nového zákazníka";
         document.getElementById("submitBtn").textContent = "Uložiť zákazníka";
         document.getElementById("cancelEditBtn").style.display = "none";
         renderCompanyCheckboxes([]);
