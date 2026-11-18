@@ -93,15 +93,16 @@ window.onload = () => {
 };
 
 function filterClientsForCompany(companyId) {
-  if (!companyId) {
-    renderList("client", allClients);
-    return;
-  }
+  // Nová logika: Zobrazíme len tých, ktorí majú rolu "client"
+  let filtered = allClients.filter((c) => c.roles && c.roles.includes("client"));
 
-  const filtered = allClients.filter((c) => {
-    if (!c.allowedCompanies || c.allowedCompanies.length === 0) return true;
-    return c.allowedCompanies.includes(String(companyId));
-  });
+  // Ak je zvolená firma, filtrujeme aj podľa allowedCompanies
+  if (companyId) {
+    filtered = filtered.filter((c) => {
+      if (!c.allowedCompanies || c.allowedCompanies.length === 0) return true;
+      return c.allowedCompanies.includes(String(companyId));
+    });
+  }
 
   renderList("client", filtered);
 }

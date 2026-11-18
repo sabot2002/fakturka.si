@@ -2,7 +2,7 @@
 <html lang="sk">
   <head>
     <meta charset="UTF-8" />
-    <title>Zákazníci | Fakturka.si</title>
+    <title>Klienti / Dodávatelia | Fakturka.si</title>
     <link rel="stylesheet" href="/navbar.css" />
     <style>
       body { font-family: -apple-system, sans-serif; background-color: #f4f7f6; padding: 20px; margin: 0; }
@@ -18,13 +18,15 @@
       .form-row { display: flex; gap: 15px; margin-bottom: 15px; }
       .form-group { flex: 1; }
       .form-group label { display: block; margin-bottom: 5px; font-weight: bold; font-size: 14px; color: #555; }
-      .form-group input { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+      .form-group input, .form-group textarea { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
       table { width: 100%; border-collapse: collapse; }
       th, td { padding: 10px; border-bottom: 1px solid #ddd; text-align: left; font-size: 14px; }
       th { background-color: #f8f9fa; }
       h3 { margin-top: 0; color: #0056b3; border-bottom: 1px solid #eee; padding-bottom: 5px; }
       .company-checkboxes { display: flex; gap: 15px; flex-wrap: wrap; background: #f8f9fa; padding: 15px; border-radius: 4px; border: 1px solid #ddd; }
       .company-checkboxes label { font-weight: normal; cursor: pointer; display: flex; align-items: center; gap: 5px; }
+      .role-selector { display: flex; gap: 20px; background: #eef2f5; padding: 10px; border-radius: 4px; margin-bottom: 15px; border: 1px solid #dce4ec; }
+      .role-selector label { font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 5px; }
     </style>
   </head>
   <body>
@@ -36,14 +38,25 @@
     </div>
 
     <div class="header">
-      <h1>Zákazníci</h1>
-      <a href="/dashboard.html" class="btn btn-secondary">Späť na Dashboard</a>
+      <h1>Klienti / Dodávatelia</h1>
+      <div>
+        <button class="btn btn-primary" onclick="syncWithFakturuj()">🔄 Synchronizovať s Fakturuj.si</button>
+        <a href="/dashboard.html" class="btn btn-secondary">Späť na Dashboard</a>
+      </div>
     </div>
 
     <div class="card">
-      <h3 id="formTitle">Pridať nového zákazníka</h3>
+      <h3 id="formTitle">Pridať nový kontakt</h3>
       <form id="clientForm">
         <input type="hidden" id="editClientId" value="" />
+        
+        <!-- Prepínač roly -->
+        <div class="role-selector">
+          <span style="font-weight: bold; margin-right: 10px;">Typ kontaktu:</span>
+          <label><input type="checkbox" id="roleClient" value="client" checked> Klient (odoberateľ)</label>
+          <label><input type="checkbox" id="roleSupplier" value="supplier"> Dodávateľ</label>
+        </div>
+
         <div class="form-row">
           <div class="form-group"><label>Názov firmy / Meno *</label><input type="text" id="cName" required /></div>
           <div class="form-group"><label>IČO</label><input type="text" id="cIco" /></div>
@@ -55,6 +68,24 @@
           <div class="form-group"><label>Mesto</label><input type="text" id="cCity" /></div>
           <div class="form-group"><label>PSČ</label><input type="text" id="cZip" /></div>
           <div class="form-group"><label>Krajina</label><input type="text" id="cCountry" value="Slovensko" /></div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group"><label>E-mail</label><input type="email" id="cEmail" /></div>
+          <div class="form-group"><label>Telefónne číslo</label><input type="text" id="cPhone" placeholder="+421 ..." /></div>
+          <div class="form-group"><label>IBAN / číslo účtu</label><input type="text" id="cIban" /></div>
+          <div class="form-group"><label>SWIFT / BIC</label><input type="text" id="cSwift" /></div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label>Predvolená poznámka pre tohto klienta (vloží sa do faktúry)</label>
+            <textarea id="cDefaultNote" rows="2"></textarea>
+          </div>
+          <div class="form-group">
+            <label>Interná poznámka (neposiela sa do API, netlačí sa)</label>
+            <textarea id="cInternalNote" rows="2"></textarea>
+          </div>
         </div>
 
         <h3 style="margin-top: 20px; font-size: 16px">Konečný príjemca (miesto dodania)</h3>
@@ -71,21 +102,23 @@
         </div>
 
         <div style="margin-top: 20px; display: flex; gap: 10px">
-          <button type="submit" class="btn btn-success" id="submitBtn">Uložiť zákazníka</button>
+          <button type="submit" class="btn btn-success" id="submitBtn">Uložiť kontakt</button>
           <button type="button" class="btn btn-secondary" id="cancelEditBtn" style="display: none" onclick="resetForm()">Zrušiť úpravy</button>
         </div>
       </form>
     </div>
 
     <div class="card">
-      <h3>Zoznam zákazníkov</h3>
+      <h3>Zoznam kontaktov</h3>
       <table id="clientsTable">
         <thead>
           <tr>
+            <th>Typ</th>
             <th>Názov</th>
             <th>IČO</th>
             <th>DIČ</th>
             <th>Mesto</th>
+            <th>Kontakt</th>
             <th>Priradené firmám</th>
             <th>Akcia</th>
           </tr>
@@ -134,21 +167,29 @@
               if (allowed.length > 0) {
                 compNames = allowed
                   .map((id) => {
-                    const comp = allCompanies.find(
-                      (comp) => String(comp.id) === String(id),
-                    );
+                    const comp = allCompanies.find((comp) => String(comp.id) === String(id));
                     return comp ? comp.name : "Neznáma";
                   })
                   .join(", ");
               }
 
-              // PRIDANÉ TLAČIDLO VYMAZAŤ
+              let roleText = "Klient";
+              if (c.roles) {
+                  if (c.roles.includes("client") && c.roles.includes("supplier")) roleText = "Klient + Dodávateľ";
+                  else if (c.roles.includes("supplier")) roleText = "Dodávateľ";
+              }
+
               tbody.innerHTML += `
                         <tr>
+                            <td><span class="badge" style="background:#e9ecef; padding:4px 8px; border-radius:12px; font-size:11px;">${roleText}</span></td>
                             <td><strong>${c.name}</strong></td>
                             <td>${c.ico || "-"}</td>
                             <td>${c.dic || "-"}</td>
                             <td>${c.city || "-"}</td>
+                            <td>
+                                ${c.email ? `<div>✉️ ${c.email}</div>` : ""}
+                                ${c.phone ? `<div>📞 ${c.phone}</div>` : ""}
+                            </td>
                             <td><span style="font-size:12px; color:#666;">${compNames}</span></td>
                             <td style="display: flex; gap: 5px;">
                                 <button class="btn btn-warning btn-small" onclick='editClient(${JSON.stringify(c).replace(/'/g, "&#39;")})'>Upraviť</button>
@@ -160,13 +201,44 @@
           });
       }
 
+      function syncWithFakturuj() {
+          const activeCompanyId = localStorage.getItem("activeCompanyId");
+          if (!activeCompanyId) {
+              alert("Najprv si vyberte aktívnu firmu v Dashboarde.");
+              return;
+          }
+          if (!confirm("Naozaj chcete synchronizovať kontakty s Fakturuj.si? Táto akcia môže trvať niekoľko sekúnd.")) return;
+
+          const btn = event.target;
+          btn.textContent = "Synchronizujem...";
+          btn.disabled = true;
+
+          fetch("/api/sync/clients", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ companyId: activeCompanyId })
+          })
+          .then(res => res.json())
+          .then(data => {
+              alert(data.message || data.error);
+              btn.textContent = "🔄 Synchronizovať s Fakturuj.si";
+              btn.disabled = false;
+              loadClients(); // Znovu načíta zoznam
+          })
+          .catch(err => {
+              alert("Chyba pri synchronizácii.");
+              btn.textContent = "🔄 Synchronizovať s Fakturuj.si";
+              btn.disabled = false;
+          });
+      }
+
       function deleteClient(id, name) {
-        if (confirm(`Naozaj chcete natrvalo vymazať zákazníka "${name}"?`)) {
+        if (confirm(`Naozaj chcete natrvalo vymazať kontakt "${name}"?`)) {
           fetch(`/api/clients/${id}`, { method: "DELETE" })
             .then((res) => res.json())
             .then((data) => {
               if (data.success) loadClients();
-              else alert("Chyba pri mazaní zákazníka.");
+              else alert("Chyba pri mazaní kontaktu.");
             });
         }
       }
@@ -181,14 +253,26 @@
         document.getElementById("cCity").value = client.city || "";
         document.getElementById("cZip").value = client.zip || "";
         document.getElementById("cCountry").value = client.country || "Slovensko";
+        document.getElementById("cEmail").value = client.email || "";
+        document.getElementById("cPhone").value = client.phone || "";
+        document.getElementById("cIban").value = client.iban || "";
+        document.getElementById("cSwift").value = client.swift || "";
+        document.getElementById("cDefaultNote").value = client.defaultNote || "";
+        document.getElementById("cInternalNote").value = client.internalNote || "";
+        
         document.getElementById("cFinalName").value = client.finalName || "";
         document.getElementById("cFinalAddress").value = client.finalAddress || "";
         document.getElementById("cFinalCity").value = client.finalCity || "";
         document.getElementById("cFinalZip").value = client.finalZip || "";
 
+        // Nastavenie rolí
+        const roles = client.roles || ["client"];
+        document.getElementById("roleClient").checked = roles.includes("client");
+        document.getElementById("roleSupplier").checked = roles.includes("supplier");
+
         renderCompanyCheckboxes(client.allowedCompanies || []);
 
-        document.getElementById("formTitle").textContent = "Upraviť zákazníka: " + client.name;
+        document.getElementById("formTitle").textContent = "Upraviť kontakt: " + client.name;
         document.getElementById("submitBtn").textContent = "Uložiť zmeny";
         document.getElementById("cancelEditBtn").style.display = "inline-block";
         window.scrollTo(0, 0);
@@ -197,9 +281,11 @@
       function resetForm() {
         document.getElementById("clientForm").reset();
         document.getElementById("editClientId").value = "";
-        document.getElementById("formTitle").textContent = "Pridať nového zákazníka";
-        document.getElementById("submitBtn").textContent = "Uložiť zákazníka";
+        document.getElementById("formTitle").textContent = "Pridať nový kontakt";
+        document.getElementById("submitBtn").textContent = "Uložiť kontakt";
         document.getElementById("cancelEditBtn").style.display = "none";
+        document.getElementById("roleClient").checked = true;
+        document.getElementById("roleSupplier").checked = false;
         renderCompanyCheckboxes([]);
       }
 
@@ -208,8 +294,17 @@
         const editId = document.getElementById("editClientId").value;
 
         const selectedCompanies = Array.from(
-          document.querySelectorAll(".company-checkbox:checked"),
+          document.querySelectorAll(".company-checkbox:checked")
         ).map((cb) => cb.value);
+
+        const roles = [];
+        if (document.getElementById("roleClient").checked) roles.push("client");
+        if (document.getElementById("roleSupplier").checked) roles.push("supplier");
+
+        if (roles.length === 0) {
+            alert("Musíte vybrať aspoň jednu rolu (Klient alebo Dodávateľ).");
+            return;
+        }
 
         const newClient = {
           name: document.getElementById("cName").value,
@@ -220,11 +315,18 @@
           city: document.getElementById("cCity").value,
           zip: document.getElementById("cZip").value,
           country: document.getElementById("cCountry").value,
+          email: document.getElementById("cEmail").value,
+          phone: document.getElementById("cPhone").value,
+          iban: document.getElementById("cIban").value,
+          swift: document.getElementById("cSwift").value,
+          defaultNote: document.getElementById("cDefaultNote").value,
+          internalNote: document.getElementById("cInternalNote").value,
           finalName: document.getElementById("cFinalName").value,
           finalAddress: document.getElementById("cFinalAddress").value,
           finalCity: document.getElementById("cFinalCity").value,
           finalZip: document.getElementById("cFinalZip").value,
           allowedCompanies: selectedCompanies,
+          roles: roles
         };
 
         const method = editId ? "PUT" : "POST";

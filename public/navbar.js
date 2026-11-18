@@ -60,7 +60,7 @@ async function renderGlobalDrafts() {
     );
 
     const compName = comp ? comp.name : "Nevybraná firma";
-    const cliName = cli ? cli.name : "Nevybraný zákazník";
+    const cliName = cli ? cli.name : "Nevybraný kontakt";
 
     draftLinksHtml += `
       <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #eee; padding: 5px 15px;">
@@ -84,7 +84,6 @@ async function renderGlobalDrafts() {
   const tempDiv = document.createElement("div");
   tempDiv.innerHTML = menuHtml;
   const menuElement = tempDiv.firstElementChild;
-  // Vložíme pred user menu, ak existuje, inak na koniec
   const userMenu = document.getElementById("userMenuContainer");
   if (userMenu) {
       navLinks.insertBefore(menuElement, userMenu);
@@ -105,14 +104,12 @@ function deleteDraftFromMenu(key) {
   }
 }
 
-// UPRAVENÉ: Menu s používateľom obsahuje všetky odkazy
 async function renderUserMenu() {
   const navLinks =
     document.querySelector(".top-nav-links") ||
     document.getElementById("topNavLinks");
   if (!navLinks) return;
 
-  // Ak už menu existuje, nič nerobíme
   if (document.getElementById("userMenuContainer")) return;
 
   try {
@@ -123,14 +120,14 @@ async function renderUserMenu() {
       const user = data.user;
       const displayName = `${user.name} ${user.nickname ? "(" + user.nickname + ")" : ""}`;
 
-      // NOVÉ: Všetky odkazy presunuté do používateľského menu
+      // ÚPRAVA: Zmenené názvy "Moje firmy (Dodávatelia)" -> "Moje firmy", "Zákazníci" -> "Klienti / Dodávatelia"
       const menuHtml = `
         <div class="user-menu-container" id="userMenuContainer" style="margin-left: 15px; position: relative; display: inline-block;">
           <button class="user-menu-btn" id="userMenuBtn" style="background: none; border: none; color: white; font-weight: bold; cursor: pointer; font-size: 14px;">👤 ${displayName} ▼</button>
-          <div class="user-menu-content" style="display: none; position: absolute; right: 0; background-color: #f9f9f9; min-width: 180px; box-shadow: 0px 8px 16px 0px rgba(0,0,0,0.2); z-index: 1000; border-radius: 4px; overflow: hidden;">
+          <div class="user-menu-content" style="display: none; position: absolute; right: 0; background-color: #f9f9f9; min-width: 200px; box-shadow: 0px 8px 16px 0px rgba(0,0,0,0.2); z-index: 1000; border-radius: 4px; overflow: hidden;">
             <a href="/dashboard.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">🏠 Dashboard</a>
-            <a href="/companies.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">🏢 Správa (Moje firmy)</a>
-            <a href="/clients.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">👥 Zákazníci</a>
+            <a href="/companies.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">🏢 Moje firmy</a>
+            <a href="/clients.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">👥 Klienti / Dodávatelia</a>
             <a href="/settings.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">⚙️ Nastavenia</a>
             <a href="/index.html" onclick="localStorage.clear()" style="color: #dc3545; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px; border-top: 1px solid #eee;">🚪 Odhlásiť sa</a>
           </div>
