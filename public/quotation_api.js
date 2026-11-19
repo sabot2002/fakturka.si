@@ -143,6 +143,19 @@ function loadSavedDocument(id, asInvoice = false) {
               "inline-block";
           }
         }
+      // Zobrazenie tlačidla pre UBL (len pre Faktúry)
+      if (doc.number.includes("ZP") || doc.number.includes("PP") || doc.number.includes("FA") || doc.number.includes("VF")) {
+        document.getElementById("downloadUblBtn").style.display = "inline-block";
+      } else {
+        document.getElementById("downloadUblBtn").style.display = "none";
+      }
+
+      // Zobrazenie tlačidla pre Odoslanie do Fakturuj.si (pre všetky typy dokumentov)
+      if (doc.number.includes("CP") || doc.number.includes("ZP") || doc.number.includes("PP") || doc.number.includes("FA") || doc.number.includes("VF")) {
+        document.getElementById("pushToFakturujBtn").style.display = "inline-block";
+      } else {
+        document.getElementById("pushToFakturujBtn").style.display = "none";
+      }
       } else {
         isDocLocked = false;
         document.getElementById("saveCopyBtn").style.display = "none";

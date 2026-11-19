@@ -40,7 +40,8 @@
     <div class="header">
       <h1>Klienti / Dodávatelia</h1>
       <div>
-        <button class="btn btn-primary" onclick="syncWithFakturuj()">🔄 Synchronizovať s Fakturuj.si</button>
+        <button class="btn btn-warning" onclick="previewSync()">🔍 Porovnať s Fakturuj.si (Náhľad)</button>
+        <button class="btn btn-primary" onclick="syncWithFakturuj()">🔄 Rýchla synchronizácia</button>
         <a href="/dashboard.html" class="btn btn-secondary">Späť na Dashboard</a>
       </div>
     </div>
@@ -127,9 +128,25 @@
       </table>
     </div>
 
+    <!-- MODAL PRE DIFF SYNCHRONIZÁCIU -->
+    <div id="syncModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:2000; overflow-y:auto;">
+      <div style="background:white; max-width:900px; margin:40px auto; padding:20px; border-radius:8px; box-shadow:0 4px 15px rgba(0,0,0,0.2);">
+        <h2 style="margin-top:0; color:#0056b3;">Porovnanie údajov (Konflikty)</h2>
+        <p style="color:#555;">Zaškrtnite, ktorú verziu údajov chcete použiť. Vybraté údaje sa uložia a zosynchronizujú.</p>
+        
+        <div id="syncDiffContainer" style="max-height:500px; overflow-y:auto; margin-bottom:20px;"></div>
+        
+        <div style="display:flex; justify-content:flex-end; gap:10px;">
+          <button class="btn btn-secondary" onclick="closeSyncModal()">Zrušiť</button>
+          <button class="btn btn-success" onclick="applySync()">Uložiť vybrané zmeny</button>
+        </div>
+      </div>
+    </div>
+
     <script src="/navbar.js"></script>
     <script>
       let allCompanies = [];
+      let currentDiffData = null;
 
       window.onload = () => {
         fetch("/api/companies")
@@ -221,13 +238,13 @@
           .then(res => res.json())
           .then(data => {
               alert(data.message || data.error);
-              btn.textContent = "🔄 Synchronizovať s Fakturuj.si";
+              btn.textContent = "🔄 Rýchla synchronizácia";
               btn.disabled = false;
               loadClients(); // Znovu načíta zoznam
           })
           .catch(err => {
               alert("Chyba pri synchronizácii.");
-              btn.textContent = "🔄 Synchronizovať s Fakturuj.si";
+              btn.textContent = "🔄 Rýchla synchronizácia";
               btn.disabled = false;
           });
       }
@@ -265,7 +282,6 @@
         document.getElementById("cFinalCity").value = client.finalCity || "";
         document.getElementById("cFinalZip").value = client.finalZip || "";
 
-        // Nastavenie rolí
         const roles = client.roles || ["client"];
         document.getElementById("roleClient").checked = roles.includes("client");
         document.getElementById("roleSupplier").checked = roles.includes("supplier");
@@ -347,6 +363,180 @@
             }
           });
       });
+
+      // --- SYNCHRONIZÁCIA S NÁHĽADOM (DIFF) ---
+
+      async function previewSync() {
+        const activeCompanyId = localStorage.getItem("activeCompanyId");
+        if (!activeCompanyId) return alert("Najprv vyberte aktívnu firmu v Dashboarde.");
+
+        const btn = event.target;
+        const oldText = btn.innerHTML;
+        btn.innerHTML = "Porovnávam..."; btn.disabled = true;
+
+        try {
+          const res = await fetch("/api/sync/clients/preview", {
+            method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ companyId: activeCompanyId })
+          });
+          const data = await res.json();
+          
+          if (!data.success) throw new Error(data.error);
+
+          currentDiffData = data;
+          renderDiffModal();
+        } catch (err) {
+          alert("Chyba: " + err.message);
+        } finally {
+          btn.innerHTML = oldText; btn.disabled = false;
+        }
+      }
+
+      function renderDiffModal() {
+        const container = document.getElementById("syncDiffContainer");
+        container.innerHTML = "";
+
+        if (currentDiffData.conflicts.length === 0 && currentDiffData.newFromRemote.length === 0 && currentDiffData.newFromLocal.length === 0) {
+          container.innerHTML = "<p style='text-align:center; color:green; font-weight:bold;'>Všetky údaje sú rovnaké. Netreba nič synchronizovať. 🎉</p>";
+          document.getElementById("syncModal").style.display = "block";
+          return;
+        }
+
+        const fieldNames = {
+          name: "Názov", ico: "IČO", dic: "DIČ", icDph: "IČ DPH", email: "E-mail",
+          phone: "Telefón", address: "Adresa", city: "Mesto", zip: "PSČ", iban: "IBAN", swift: "SWIFT"
+        };
+
+        // 1. Vykreslenie konfliktov
+        currentDiffData.conflicts.forEach((conflict, cIndex) => {
+          let diffsHtml = "";
+          for (let key in conflict.diffs) {
+            const d = conflict.diffs[key];
+            const rName = `conflict_${cIndex}_${key}`;
+            diffsHtml += `
+              <tr style="border-bottom: 1px solid #eee;">
+                <td style="padding:8px; font-weight:bold; width:100px; font-size:13px;">${fieldNames[key] || key}</td>
+                <td style="padding:8px; font-size:13px;">
+                  <label style="cursor:pointer; display:flex; align-items:center;">
+                    <input type="radio" name="${rName}" value="local" checked style="margin-right:8px;"> 
+                    <span style="color:#0056b3;">${d.local || "(prázdne)"}</span>
+                  </label>
+                </td>
+                <td style="padding:8px; font-size:13px;">
+                  <label style="cursor:pointer; display:flex; align-items:center;">
+                    <input type="radio" name="${rName}" value="remote" style="margin-right:8px;"> 
+                    <span style="color:#dc3545;">${d.remote || "(prázdne)"}</span>
+                  </label>
+                </td>
+              </tr>
+            `;
+          }
+
+          container.innerHTML += `
+            <div class="conflict-box" data-id="${conflict.id}" data-remote-id="${conflict.remoteId}" style="background:#f8f9fa; border:1px solid #ddd; border-radius:6px; padding:15px; margin-bottom:15px;">
+              <h3 style="margin-top:0; color:#333;">${conflict.name}</h3>
+              <table style="width:100%; text-align:left; border-collapse:collapse;">
+                <thead>
+                  <tr style="background:#eef2f5;">
+                    <th style="padding:8px; font-size:12px; color:#555;">Pole</th>
+                    <th style="padding:8px; font-size:12px; color:#0056b3;">Lokálne (Tvoje)</th>
+                    <th style="padding:8px; font-size:12px; color:#dc3545;">Fakturuj.si</th>
+                  </tr>
+                </thead>
+                <tbody>${diffsHtml}</tbody>
+              </table>
+            </div>
+          `;
+        });
+
+        // 2. Vykreslenie nových klientov z Fakturuj.si (na import)
+        currentDiffData.newFromRemote.forEach((nc, index) => {
+          container.innerHTML += `
+            <div style="background:#e8f4f8; border:1px solid #bee5eb; border-radius:6px; padding:15px; margin-bottom:15px;">
+              <label style="cursor:pointer; display:flex; align-items:center; font-weight:bold;">
+                <input type="checkbox" class="import-client-cb" value="${index}" checked style="margin-right:10px; width:18px; height:18px;">
+                Stiahnuť nového klienta z Fakturuj.si: ${nc.name}
+              </label>
+            </div>
+          `;
+        });
+
+        // 3. Vykreslenie nových lokálnych klientov (na export)
+        if (currentDiffData.newFromLocal) {
+            currentDiffData.newFromLocal.forEach((lc, index) => {
+                container.innerHTML += `
+                  <div style="background:#e6fffa; border:1px solid #b2f5ea; border-radius:6px; padding:15px; margin-bottom:15px;">
+                    <label style="cursor:pointer; display:flex; align-items:center; font-weight:bold;">
+                      <input type="checkbox" class="export-client-cb" data-id="${lc.id}" data-role="${lc.role}" checked style="margin-right:10px; width:18px; height:18px;">
+                      Odoslať nového klienta na Fakturuj.si: ${lc.name}
+                    </label>
+                  </div>
+                `;
+            });
+        }
+
+        document.getElementById("syncModal").style.display = "block";
+      }
+
+      function closeSyncModal() {
+        document.getElementById("syncModal").style.display = "none";
+      }
+
+      async function applySync() {
+        const activeCompanyId = localStorage.getItem("activeCompanyId");
+        const btn = event.target;
+        btn.innerHTML = "Ukladám..."; btn.disabled = true;
+
+        const resolutions = [];
+        const importedClients = [];
+        const exportedClients = [];
+
+        // Konflikty
+        document.querySelectorAll(".conflict-box").forEach(box => {
+          const id = box.getAttribute("data-id");
+          const remoteId = box.getAttribute("data-remote-id");
+          let choices = {}, localValues = {}, remoteValues = {};
+
+          box.querySelectorAll("input[type=radio]:checked").forEach(radio => {
+            const field = radio.name.split("_")[2];
+            choices[field] = radio.value;
+            const conflictData = currentDiffData.conflicts.find(c => c.id === id);
+            localValues[field] = conflictData.diffs[field].local;
+            remoteValues[field] = conflictData.diffs[field].remote;
+          });
+
+          resolutions.push({ id, remoteId, choices, localValues, remoteValues });
+        });
+
+        // Import z Fakturuj.si
+        document.querySelectorAll(".import-client-cb:checked").forEach(cb => {
+          importedClients.push(currentDiffData.newFromRemote[cb.value]);
+        });
+
+        // Export na Fakturuj.si
+        document.querySelectorAll(".export-client-cb:checked").forEach(cb => {
+          exportedClients.push({ id: cb.getAttribute("data-id"), role: cb.getAttribute("data-role") });
+        });
+
+        try {
+          const res = await fetch("/api/sync/clients/apply", {
+            method: "POST", headers: {"Content-Type": "application/json"}, 
+            body: JSON.stringify({ companyId: activeCompanyId, resolutions, importedClients, exportedClients })
+          });
+          const data = await res.json();
+          
+          if (data.success) {
+            alert(data.message);
+            closeSyncModal();
+            loadClients();
+          } else {
+            alert("Chyba: " + data.error);
+          }
+        } catch (err) {
+          alert("Chyba pri komunikácii so serverom.");
+        } finally {
+          btn.innerHTML = "Uložiť vybrané zmeny"; btn.disabled = false;
+        }
+      }
     </script>
   </body>
 </html>

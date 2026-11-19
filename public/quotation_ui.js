@@ -536,3 +536,51 @@ function preparePrint() {
     triggerPrint();
   }
 }
+function downloadUBL() {
+  if (!currentSavedId) {
+    alert("Najprv musíte dokument uložiť, aby sa vygenerovalo jeho číslo a UBL.");
+    return;
+  }
+  // Presmerujeme na endpoint, ktorý súbor stiahne
+  window.location.href = `/api/documents/${currentSavedId}/ubl`;
+}
+async function pushToFakturuj() {
+  if (!currentSavedId) {
+    alert("Najprv musíte dokument uložiť, aby ste ho mohli odoslať.");
+    return;
+  }
+
+  const isInvoice = docType === "PP" || docType === "VF";
+  let sendEmail = false;
+
+  if (isInvoice) {
+    sendEmail = confirm("Dokument bude odoslaný do Fakturuj.si.\n\nChcete ho zároveň odoslať zákazníkovi e-mailom?");
+  } else {
+    if (!confirm("Naozaj chcete odoslať tento dokument do Fakturuj.si?")) return;
+  }
+
+  const btn = document.getElementById("pushToFakturujBtn");
+  const originalText = btn.innerHTML;
+  btn.innerHTML = "Odosielam...";
+  btn.disabled = true;
+
+  try {
+    const res = await fetch(`/api/push-to-fakturuj/${currentSavedId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sendToCustomer: sendEmail })
+    });
+    const data = await res.json();
+    
+    if (data.success) {
+      alert(data.message);
+    } else {
+      alert("Chyba: " + data.error);
+    }
+  } catch (err) {
+    alert("Chyba pri komunikácii so serverom.");
+  } finally {
+    btn.innerHTML = originalText;
+    btn.disabled = false;
+  }
+}

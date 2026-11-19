@@ -112,7 +112,12 @@
 
         <div class="checkbox-group">
           <input type="checkbox" id="testMode" checked />
-          <label for="testMode">Testovací režim (blokuje odosielanie API do Fakturuj.si)</label>
+          <label for="testMode">Testovací režim bez posielania cez API</label>
+        </div>
+
+        <div class="checkbox-group" style="background:#e2e3e5; border-color:#d6d8db; margin-top:-10px;">
+          <input type="checkbox" id="noPeppolSend" data-locked="true" />
+          <label for="noPeppolSend">Neodosielať na Finančnú správu (Iba Admin)</label>
         </div>
         
         <h3>Synchronizácia s Fakturuj.si</h3>
@@ -164,6 +169,16 @@
           document.getElementById("docColorPP").value = settings.docColorPP || "#dc3545";
           
           document.getElementById("testMode").checked = settings.testMode !== false;
+          document.getElementById("noPeppolSend").checked = settings.noPeppolSend === true;
+
+          // Zistenie, či je prihlásený admin (aby sa odomkol checkbox)
+          fetch("/api/auth/status").then(res => res.json()).then(authData => {
+              if (authData.loggedIn && authData.user && authData.user.isAdmin) {
+                  document.getElementById("noPeppolSend").setAttribute("data-locked", "false");
+              } else if (sessionStorage.getItem("adminPwd")) {
+                  document.getElementById("noPeppolSend").setAttribute("data-locked", "false");
+              }
+          });
 
           if (settings.topBarColor) document.getElementById("mainTopNav").style.backgroundColor = settings.topBarColor;
 
@@ -266,6 +281,30 @@
           loadCompanySpecificSettings(e.target.value);
       });
 
+      // Odomknutie checkboxu adminom
+      document.getElementById("noPeppolSend").addEventListener("click", async function(e) {
+          if (this.getAttribute("data-locked") === "true") {
+              e.preventDefault();
+              const pwd = prompt("Pre zmenu tohto nastavenia zadajte ADMINISTRÁTORSKÉ heslo:");
+              if (!pwd) return;
+              try {
+                  const res = await fetch("/api/auth/verify-admin", {
+                      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({password: pwd})
+                  });
+                  const data = await res.json();
+                  if (data.success) {
+                      this.setAttribute("data-locked", "false");
+                      this.checked = !this.checked; // Manuálne prepneme, keďže sme zablokovali default
+                      sessionStorage.setItem("adminPwd", pwd);
+                  } else {
+                      alert("Nesprávne administrátorské heslo.");
+                  }
+              } catch (err) {
+                  alert("Chyba overenia.");
+              }
+          }
+      });
+
       document.getElementById("settingsForm").addEventListener("submit", (e) => {
           e.preventDefault();
           const selectedCompanyId = document.getElementById("settingsCompanySelector").value;
@@ -278,6 +317,12 @@
           globalSettings.docColorPP = document.getElementById("docColorPP").value;
           
           globalSettings.testMode = document.getElementById("testMode").checked;
+          globalSettings.noPeppolSend = document.getElementById("noPeppolSend").checked; // Uloží sa do settings.json
+          // NOVÉ: Ak máme v pamäti admin heslo (prehliadač si ho pamätá počas relácie), pošleme ho serveru
+          const adminPwd = sessionStorage.getItem("adminPwd");
+          if (adminPwd) {
+              globalSettings.adminPassword = adminPwd;
+          }
 
           const selectedYears = Array.from(document.querySelectorAll(".year-cb:checked")).map(cb => cb.value);
 
