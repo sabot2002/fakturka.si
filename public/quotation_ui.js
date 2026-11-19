@@ -255,36 +255,56 @@ function handleItemSearch(inputElement) {
   activeInputElement = inputElement;
   const query = inputElement.value.toLowerCase().trim();
   const dropdown = document.getElementById("itemDropdown");
+  
   if (query.length < 1) {
     dropdown.style.display = "none";
     return;
   }
+
   const matches = skladItems.filter((item) => {
     const code = String(item["Kód"] || "").toLowerCase();
     const name = String(item["Názov *"] || item["Názov"] || "").toLowerCase();
     return code.includes(query) || name.includes(query);
   });
+
   if (matches.length === 0) {
     dropdown.style.display = "none";
     return;
   }
+
   dropdown.innerHTML = "";
   matches.forEach((item) => {
     const div = document.createElement("div");
     div.className = "item-dropdown-item";
+    
     const code = item["Kód"] || "";
     const name = item["Názov *"] || item["Názov"] || "";
-    div.innerHTML = `<span class="item-dropdown-code">${code}</span> ${name}`;
+    
+    // Spracovanie ceny
+    let price = item["Cena bez DPH *"];
+    if (typeof price === "string") price = price.replace(",", ".");
+    const numericPrice = parseFloat(price) || 0;
+    const formattedPrice = numericPrice.toFixed(2) + " €";
+
+    // Nová štruktúra s cenou vpravo
+    div.innerHTML = `
+      <div class="item-dropdown-left">
+        <span class="item-dropdown-code">${code}</span> ${name}
+      </div>
+      <div class="item-dropdown-price">${formattedPrice}</div>
+    `;
+
     div.onmousedown = (e) => {
       e.preventDefault();
       selectItemFromDropdown(item);
     };
     dropdown.appendChild(div);
   });
+
   const rect = inputElement.getBoundingClientRect();
   dropdown.style.left = `${rect.left + window.scrollX}px`;
   dropdown.style.top = `${rect.bottom + window.scrollY}px`;
-  dropdown.style.width = `${Math.max(rect.width, 400)}px`;
+  dropdown.style.width = `${Math.max(rect.width, 450)}px`; // Mierne sme rozšírili dropdown, aby sa cena vmestila
   dropdown.style.display = "block";
 }
 

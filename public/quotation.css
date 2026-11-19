@@ -242,6 +242,9 @@ td select {
   cursor: pointer;
   border-bottom: 1px solid #eee;
   font-size: 13px;
+  display: flex;             /* NOVÉ: Rozdelí riadok na ľavú a pravú časť */
+  justify-content: space-between; /* NOVÉ: Názov vľavo, cena vpravo */
+  align-items: center;       /* NOVÉ: Vertikálne zarovnanie na stred */
 }
 .item-dropdown-item:hover {
   background-color: #f0f7ff;
@@ -252,6 +255,19 @@ td select {
   margin-right: 10px;
   display: inline-block;
   min-width: 30px;
+}
+/* NOVÉ triedy pre pekné zobrazenie ceny a názvu */
+.item-dropdown-left {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-right: 15px;
+}
+.item-dropdown-price {
+  color: #dc3545; /* Červená farba podľa tvojho obrázka */
+  font-weight: bold;
+  white-space: nowrap;
 }
 .custom-text-box {
   margin-top: 20px;
