@@ -6,45 +6,71 @@
     <link rel="stylesheet" href="/navbar.css" />
     <style>
       body { font-family: -apple-system, sans-serif; background-color: #f4f7f6; margin: 0; padding: 20px; }
+      
+      /* OPRAVA: Pridané sticky-top pre hlavičku */
+      .sticky-top { 
+        position: sticky; 
+        top: 0; 
+        z-index: 100; 
+        background-color: #f4f7f6; 
+        padding-top: 20px; 
+        margin-top: -20px; 
+        padding-bottom: 10px; 
+        box-shadow: 0 4px 6px -4px rgba(0, 0, 0, 0.1); 
+        margin-bottom: 20px; 
+      }
+      
+      .header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-top: 15px;
+      }
+
       .content { max-width: 900px; background: white; padding: 30px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05); margin: 0 auto; }
-      h1 { margin-top: 0; color: #333; }
+      h1 { margin-top: 0; color: #333; margin-bottom: 0; }
       h3 { color: #0056b3; border-bottom: 1px solid #eee; padding-bottom: 5px; margin-top: 30px; }
+      
+      /* OPRAVA: width: 100% je len pre submit button, nie globálne pre .btn */
+      .btn { padding: 12px 20px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; background: #0056b3; color: white; font-size: 16px; }
+      .btn-submit { width: 100%; margin-top: 20px; }
+      
       .form-group { margin-bottom: 15px; }
       .form-group label { display: block; margin-bottom: 5px; font-weight: bold; color: #555; font-size: 14px; }
       .form-group input, .form-group select, .form-group textarea { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; font-family: inherit; }
       .form-row { display: flex; gap: 15px; }
       .form-row .form-group { flex: 1; }
-      
       .years-group { display: flex; flex-wrap: wrap; gap: 15px; background: #eef2f5; padding: 15px; border-radius: 4px; border: 1px solid #dce4ec; margin-bottom: 20px; }
       .years-group label { display: flex; align-items: center; gap: 5px; cursor: pointer; font-weight: bold; color: #2c3e50; margin: 0; }
       .years-group input[type="checkbox"] { width: 18px; height: 18px; cursor: pointer; }
-
-      .btn { padding: 12px 20px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; background: #0056b3; color: white; font-size: 16px; width: 100%; margin-top: 20px; }
-      .company-selector-box { background: #eef2f5; padding: 15px; border-radius: 6px; margin-bottom: 25px; border: 1px solid #dce4ec; }
       
+      .company-selector-box { background: #eef2f5; padding: 15px; border-radius: 6px; margin-bottom: 25px; border: 1px solid #dce4ec; }
       .user-card { background: #f8f9fa; padding: 15px; border-radius: 6px; border: 1px solid #ddd; margin-bottom: 15px; }
       .user-card-header { display: flex; gap: 15px; align-items: center; margin-bottom: 10px; }
       .user-card-header span { font-weight: bold; color: #0056b3; min-width: 70px; }
       .user-card-body { display: flex; gap: 15px; }
       .user-logo-section { margin-top: 10px; display: flex; gap: 20px; align-items: flex-start; background: #fff; padding: 10px; border-radius: 4px; border: 1px dashed #ccc; }
       .user-logo-section img { max-height: 50px; display: none; border: 1px solid #ddd; padding: 3px; background: #fafafa; }
-
       .checkbox-group { display: flex; align-items: center; gap: 10px; background: #fff3cd; padding: 15px; border-radius: 4px; border: 1px solid #ffeeba; margin-bottom: 20px; margin-top: 20px; }
       .checkbox-group input { width: 20px; height: 20px; cursor: pointer; margin: 0; }
       .checkbox-group label { margin-bottom: 0; cursor: pointer; color: #856404; font-weight: bold; }
     </style>
   </head>
   <body>
-    <div class="top-nav" id="mainTopNav">
-      <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
-      <div class="top-nav-links">
-        <!-- Odkazy sa generujú dynamicky cez navbar.js -->
+    <div class="sticky-top">
+      <div class="top-nav" id="mainTopNav">
+        <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
+        <div class="top-nav-links">
+          <!-- Odkazy sa generujú dynamicky cez navbar.js -->
+        </div>
+      </div>
+      
+      <div class="header">
+        <h1>Nastavenia systému</h1>
       </div>
     </div>
 
     <div class="content">
-      <h1>Nastavenia systému</h1>
-
       <div class="company-selector-box">
         <label style="font-weight: bold; color: #2c3e50; margin-bottom: 10px; display: block;">Vyberte firmu pre úpravu špecifických nastavení:</label>
         <select id="settingsCompanySelector" style="width: 100%; padding: 10px; border-radius: 4px; border: 1px solid #ccc; font-size: 16px;">
@@ -61,7 +87,12 @@
 
         <div class="form-group">
           <label>Názov XLSX súboru s položkami (napr. sklad_vertis.xlsx)</label>
-          <input type="text" id="itemsFileName" value="sablona-sklad.xlsx" placeholder="sablona-sklad.xlsx" />
+          <div style="display: flex; gap: 10px;">
+            <input type="text" id="itemsFileName" value="sablona-sklad.xlsx" placeholder="sablona-sklad.xlsx" style="flex: 1;" />
+            <button type="button" class="btn btn-secondary" style="margin-top:0; padding: 0 15px; background: #6c757d;" onclick="document.getElementById('importFileInput').click()">Import</button>
+            <button type="button" class="btn btn-secondary" style="margin-top:0; padding: 0 15px; background: #17a2b8;" onclick="exportItems()">Export</button>
+            <input type="file" id="importFileInput" style="display: none;" accept=".xlsx, .xls, .csv" onchange="importItems(this)">
+          </div>
         </div>
 
         <div class="form-group">
@@ -93,6 +124,16 @@
           <div class="form-group"><label>Pätička faktúry</label><input type="text" id="invoiceFooterText" value="Faktúra slúži zároveň ako dodací list" /></div>
         </div>
 
+        <!-- NOVÉ: Presunuté sem pre perCompany -->
+        <div class="checkbox-group" style="background:#fff3cd; border-color:#ffeeba;">
+          <input type="checkbox" id="testMode" />
+          <label for="testMode">Testovací režim bez posielania cez API</label>
+        </div>
+        <div class="checkbox-group" style="background:#e2e3e5; border-color:#d6d8db; margin-top:-10px;">
+          <input type="checkbox" id="noPeppolSend" data-locked="true" />
+          <label for="noPeppolSend">Neodosielať na Finančnú správu (Iba Admin)</label>
+        </div>
+        
         <!-- ============================================== -->
         <!-- GLOBÁLNE NASTAVENIA -->
         <!-- ============================================== -->
@@ -108,16 +149,6 @@
           <div class="form-group"><label>Farba CP (Cenová ponuka)</label><input type="color" id="docColorCP" value="#28a745" style="height: 45px; padding: 5px" /></div>
           <div class="form-group"><label>Farba ZP (Zálohová faktúra)</label><input type="color" id="docColorZP" value="#0056b3" style="height: 45px; padding: 5px" /></div>
           <div class="form-group"><label>Farba PP (Vyúčtovacia faktúra)</label><input type="color" id="docColorPP" value="#dc3545" style="height: 45px; padding: 5px" /></div>
-        </div>
-
-        <div class="checkbox-group">
-          <input type="checkbox" id="testMode" checked />
-          <label for="testMode">Testovací režim bez posielania cez API</label>
-        </div>
-
-        <div class="checkbox-group" style="background:#e2e3e5; border-color:#d6d8db; margin-top:-10px;">
-          <input type="checkbox" id="noPeppolSend" data-locked="true" />
-          <label for="noPeppolSend">Neodosielať na Finančnú správu (Iba Admin)</label>
         </div>
         
         <h3>Synchronizácia s Fakturuj.si</h3>
@@ -135,7 +166,7 @@
         <h3>Používatelia (USER_1, USER_2...)</h3>
         <div id="usersContainer"></div>
 
-        <button type="submit" class="btn">Uložiť všetky nastavenia</button>
+        <button type="submit" class="btn btn-submit">Uložiť všetky nastavenia</button>
       </form>
     </div>
 
@@ -167,11 +198,7 @@
           document.getElementById("docColorCP").value = settings.docColorCP || "#28a745";
           document.getElementById("docColorZP").value = settings.docColorZP || "#0056b3";
           document.getElementById("docColorPP").value = settings.docColorPP || "#dc3545";
-          
-          document.getElementById("testMode").checked = settings.testMode !== false;
-          document.getElementById("noPeppolSend").checked = settings.noPeppolSend === true;
 
-          // Zistenie, či je prihlásený admin (aby sa odomkol checkbox)
           fetch("/api/auth/status").then(res => res.json()).then(authData => {
               if (authData.loggedIn && authData.user && authData.user.isAdmin) {
                   document.getElementById("noPeppolSend").setAttribute("data-locked", "false");
@@ -184,13 +211,11 @@
 
           const usersContainer = document.getElementById("usersContainer");
           if (availableUserKeys.length === 0) {
-            usersContainer.innerHTML = "<p>V .env súbore nie sú definovaní žiadni používatelia (USER_X_PASSWORD).</p>";
+            usersContainer.innerHTML = "<p>V .env súbore nie sú definovaní žiadni používatelia.</p>";
           } else {
             availableUserKeys.forEach((key) => {
               const uSet = settings.users && settings.users[key] ? settings.users[key] : { name: "", nickname: "", contactPerson: "", phone: "", email: "", useCustomLogo: false, customLogoBase64: "" };
-              
               tempUserLogos[key] = uSet.customLogoBase64 || "";
-
               usersContainer.innerHTML += `
                 <div class="user-card">
                   <div class="user-card-header">
@@ -212,9 +237,7 @@
                             <label for="useUserLogo_${key}" style="font-weight:normal; margin:0; font-size:13px; cursor:pointer;">Použiť vlastné logo</label>
                         </div>
                     </div>
-                    <div>
-                        <img id="userLogoPreview_${key}" src="${uSet.customLogoBase64 || ''}" style="${uSet.customLogoBase64 ? 'display:block;' : 'display:none;'}">
-                    </div>
+                    <div><img id="userLogoPreview_${key}" src="${uSet.customLogoBase64 || ''}" style="${uSet.customLogoBase64 ? 'display:block;' : 'display:none;'}"></div>
                   </div>
                 </div>
               `;
@@ -250,6 +273,9 @@
 
         document.getElementById("itemsFileName").value = cSet.itemsFileName || "sablona-sklad.xlsx";
         
+        document.getElementById("testMode").checked = cSet.testMode !== false;
+        document.getElementById("noPeppolSend").checked = cSet.noPeppolSend === true;
+
         const mainUserSelect = document.getElementById("mainUserId");
         mainUserSelect.innerHTML = '<option value="">-- Žiadny (použije sa aktuálne prihlásený) --</option>';
         availableUserKeys.forEach(key => {
@@ -281,27 +307,20 @@
           loadCompanySpecificSettings(e.target.value);
       });
 
-      // Odomknutie checkboxu adminom
       document.getElementById("noPeppolSend").addEventListener("click", async function(e) {
           if (this.getAttribute("data-locked") === "true") {
               e.preventDefault();
               const pwd = prompt("Pre zmenu tohto nastavenia zadajte ADMINISTRÁTORSKÉ heslo:");
               if (!pwd) return;
               try {
-                  const res = await fetch("/api/auth/verify-admin", {
-                      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({password: pwd})
-                  });
+                  const res = await fetch("/api/auth/verify-admin", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({password: pwd}) });
                   const data = await res.json();
                   if (data.success) {
                       this.setAttribute("data-locked", "false");
-                      this.checked = !this.checked; // Manuálne prepneme, keďže sme zablokovali default
+                      this.checked = !this.checked;
                       sessionStorage.setItem("adminPwd", pwd);
-                  } else {
-                      alert("Nesprávne administrátorské heslo.");
-                  }
-              } catch (err) {
-                  alert("Chyba overenia.");
-              }
+                  } else { alert("Nesprávne administrátorské heslo."); }
+              } catch (err) { alert("Chyba overenia."); }
           }
       });
 
@@ -316,13 +335,8 @@
           globalSettings.docColorZP = document.getElementById("docColorZP").value;
           globalSettings.docColorPP = document.getElementById("docColorPP").value;
           
-          globalSettings.testMode = document.getElementById("testMode").checked;
-          globalSettings.noPeppolSend = document.getElementById("noPeppolSend").checked; // Uloží sa do settings.json
-          // NOVÉ: Ak máme v pamäti admin heslo (prehliadač si ho pamätá počas relácie), pošleme ho serveru
           const adminPwd = sessionStorage.getItem("adminPwd");
-          if (adminPwd) {
-              globalSettings.adminPassword = adminPwd;
-          }
+          if (adminPwd) globalSettings.adminPassword = adminPwd;
 
           const selectedYears = Array.from(document.querySelectorAll(".year-cb:checked")).map(cb => cb.value);
 
@@ -339,6 +353,8 @@
             faDueDays: parseInt(document.getElementById("faDueDays").value) || 15,
             constantSymbol: document.getElementById("constantSymbol").value,
             invoiceFooterText: document.getElementById("invoiceFooterText").value,
+            testMode: document.getElementById("testMode").checked,
+            noPeppolSend: document.getElementById("noPeppolSend").checked
           };
 
           if (!globalSettings.users) globalSettings.users = {};
@@ -354,42 +370,47 @@
             };
           });
 
-          fetch("/api/settings", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(globalSettings),
-          }).then((res) => res.json()).then((data) => {
-              if (data.success) {
-                alert("Nastavenia boli uložené!");
-                window.location.reload();
-              } else {
-                alert("Chyba: " + data.error);
-              }
+          fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(globalSettings) })
+          .then((res) => res.json()).then((data) => {
+              if (data.success) { alert("Nastavenia boli uložené!"); window.location.reload(); }
+              else { alert("Chyba: " + data.error); }
           });
       });
       
       async function syncToFakturuj(type) {
         const selectedCompanyId = document.getElementById("settingsCompanySelector").value;
         if (!selectedCompanyId) return alert("Najprv vyberte firmu.");
-
         if (!confirm(`Naozaj chcete odoslať ${type === 'clients' ? 'kontakty' : 'cenník'} do Fakturuj.si pre túto firmu?`)) return;
-
         try {
-            const response = await fetch(`/api/sync/${type}`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ companyId: selectedCompanyId })
-            });
+            const response = await fetch(`/api/sync/${type}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId: selectedCompanyId }) });
             const data = await response.json();
-            
-            if (data.success) {
-                alert(data.message);
-            } else {
-                alert("Chyba: " + data.error);
-            }
-        } catch (err) {
-            alert("Chyba pri komunikácii so serverom.");
-        }
+            if (data.success) alert(data.message);
+            else alert("Chyba: " + data.error);
+        } catch (err) { alert("Chyba pri komunikácii so serverom."); }
+      }
+
+      function exportItems() {
+        const fileName = document.getElementById("itemsFileName").value;
+        if (!fileName) return alert("Zadajte názov súboru (napr. sablona-sklad.xlsx).");
+        window.location.href = `/api/items/download?fileName=${encodeURIComponent(fileName)}`;
+      }
+
+      async function importItems(inputElement) {
+        const file = inputElement.files[0];
+        if (!file) return;
+        const fileName = document.getElementById("itemsFileName").value;
+        if (!fileName) return alert("Najprv zadajte názov súboru, ktorý chcete prepísať.");
+        if (!confirm(`Naozaj chcete prepísať súbor "${fileName}" týmto novým súborom?\nTáto akcia je nevratná.`)) { inputElement.value = ""; return; }
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('fileName', fileName);
+        try {
+            const res = await fetch('/api/items/upload', { method: 'POST', body: formData });
+            const data = await res.json();
+            if (data.success) alert(data.message);
+            else alert("Chyba: " + data.error);
+        } catch (err) { alert("Chyba pri nahrávaní súboru."); }
+        finally { inputElement.value = ""; }
       }
     </script>
   </body>

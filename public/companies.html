@@ -11,11 +11,24 @@
         padding: 20px;
         margin: 0;
       }
+      /* OPRAVA: Sticky obalí celú hlavičku aj s tlačidlami */
+      .sticky-top { 
+        position: sticky; 
+        top: 0; 
+        z-index: 100; 
+        background-color: #f4f7f6; 
+        padding-top: 20px; 
+        margin-top: -20px; 
+        padding-bottom: 10px; 
+        box-shadow: 0 4px 6px -4px rgba(0, 0, 0, 0.1); 
+        margin-bottom: 20px; 
+      }
       .header {
         display: flex;
         justify-content: space-between;
         align-items: center;
-        margin-bottom: 20px;
+        margin-bottom: 0; /* Zmenené, aby to sedelo v sticky obale */
+        margin-top: 15px;
       }
       .card {
         background: white;
@@ -76,8 +89,7 @@
         width: 100%;
         border-collapse: collapse;
       }
-      th,
-      td {
+      th, td {
         padding: 10px;
         border-bottom: 1px solid #ddd;
         text-align: left;
@@ -97,16 +109,19 @@
     </style>
   </head>
   <body>
-    <div class="top-nav">
-      <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
+    <!-- OPRAVA: Celý blok sticky-top teraz obsahuje aj menu, aj hlavičku -->
+    <div class="sticky-top">
+      <div class="top-nav" id="mainTopNav"> <!-- OPRAVA: Pridané ID pre farbu -->
+        <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
         <div class="top-nav-links">
-        <!-- Odkazy sa generujú dynamicky cez navbar.js -->
+          <!-- Odkazy sa generujú dynamicky cez navbar.js -->
+        </div>
       </div>
-    </div>
-
-    <div class="header">
-      <h1>Moje firmy (Dodávatelia)</h1>
-      <a href="/dashboard.html" class="btn btn-secondary">Späť na Dashboard</a>
+      
+      <div class="header">
+        <h1>Moje firmy (Dodávatelia)</h1>
+        <a href="/dashboard.html" class="btn btn-secondary">Späť na Dashboard</a>
+      </div>
     </div>
 
     <div class="card">
@@ -115,8 +130,7 @@
         <input type="hidden" id="editCompanyId" value="" />
         <div class="form-row">
           <div class="form-group">
-            <label>Názov firmy *</label
-            ><input type="text" id="fName" required />
+            <label>Názov firmy *</label><input type="text" id="fName" required />
           </div>
           <div class="form-group">
             <label>IČO</label><input type="text" id="fIco" />
@@ -144,12 +158,7 @@
         </div>
         <div class="form-row">
           <div class="form-group">
-            <label>Bankové spojenie (názov banky)</label
-            ><input
-              type="text"
-              id="fBankConnection"
-              placeholder="Fio banka a.s."
-            />
+            <label>Bankové spojenie (názov banky)</label><input type="text" id="fBankConnection" placeholder="Fio banka a.s." />
           </div>
         </div>
         <div class="form-row">
@@ -159,43 +168,20 @@
           </div>
           <div class="form-group">
             <label>Zápis v registri</label>
-            <input
-              type="text"
-              id="fRegisterNote"
-              placeholder="Zapísaná v Obchodnom registri..."
-            />
+            <input type="text" id="fRegisterNote" placeholder="Zapísaná v Obchodnom registri..." />
           </div>
           <div class="form-group">
             <label>Text pod tabuľkou položiek</label>
-            <input
-              type="text"
-              id="fDphNoteBottom"
-              value="Nie sme platca DPH."
-            />
+            <input type="text" id="fDphNoteBottom" value="Nie sme platca DPH." />
           </div>
           <div class="form-group">
             <label>Logo firmy</label>
-            <input
-              type="file"
-              id="fLogo"
-              accept="image/png, image/jpeg"
-              style="padding: 5px"
-            />
+            <input type="file" id="fLogo" accept="image/png, image/jpeg" style="padding: 5px" />
             <img id="fLogoPreview" src="" alt="Náhľad loga" />
           </div>
         </div>
-        <button type="submit" class="btn btn-success" id="submitBtn">
-          Uložiť firmu
-        </button>
-        <button
-          type="button"
-          class="btn btn-secondary"
-          id="cancelEditBtn"
-          style="display: none"
-          onclick="resetForm()"
-        >
-          Zrušiť úpravy
-        </button>
+        <button type="submit" class="btn btn-success" id="submitBtn">Uložiť firmu</button>
+        <button type="button" class="btn btn-secondary" id="cancelEditBtn" style="display: none" onclick="resetForm()">Zrušiť úpravy</button>
       </form>
     </div>
 
@@ -262,14 +248,10 @@
         document.getElementById("fCity").value = company.city || "";
         document.getElementById("fZip").value = company.zip || "";
         document.getElementById("fIban").value = company.iban || "";
-        document.getElementById("fBankConnection").value =
-          company.bankConnection || "";
-        document.getElementById("fDphNote").value =
-          company.dphNote || "Nie sme platcami DPH.";
-        document.getElementById("fRegisterNote").value =
-          company.registerNote || "";
-        document.getElementById("fDphNoteBottom").value =
-          company.dphNoteBottom || "Nie sme platca DPH.";
+        document.getElementById("fBankConnection").value = company.bankConnection || "";
+        document.getElementById("fDphNote").value = company.dphNote || "Nie sme platcami DPH.";
+        document.getElementById("fRegisterNote").value = company.registerNote || "";
+        document.getElementById("fDphNoteBottom").value = company.dphNoteBottom || "Nie sme platca DPH.";
 
         fLogoBase64String = company.logoBase64 || "";
         const preview = document.getElementById("fLogoPreview");
@@ -281,8 +263,7 @@
           document.getElementById("fLogo").value = "";
         }
 
-        document.getElementById("formTitle").textContent =
-          "Upraviť firmu: " + company.name;
+        document.getElementById("formTitle").textContent = "Upraviť firmu: " + company.name;
         document.getElementById("submitBtn").textContent = "Uložiť zmeny";
         document.getElementById("cancelEditBtn").style.display = "inline-block";
         window.scrollTo(0, 0);

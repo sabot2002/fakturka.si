@@ -27,16 +27,26 @@
       .company-checkboxes label { font-weight: normal; cursor: pointer; display: flex; align-items: center; gap: 5px; }
       .role-selector { display: flex; gap: 20px; background: #eef2f5; padding: 10px; border-radius: 4px; margin-bottom: 15px; border: 1px solid #dce4ec; }
       .role-selector label { font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 5px; }
+      .sticky-top { position: sticky; 
+                    top: 0; 
+                    z-index: 100; 
+                    background-color: #f4f7f6; 
+                    padding-top: 20px; 
+                    margin-top: -20px; 
+                    padding-bottom: 10px; 
+                    box-shadow: 0 4px 6px -4px rgba(0, 0, 0, 0.1); 
+                    margin-bottom: 20px; }
     </style>
   </head>
   <body>
+  <div class="sticky-top">
     <div class="top-nav">
       <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
       <div class="top-nav-links">
         <!-- Odkazy sa generujú dynamicky cez navbar.js -->
       </div>
     </div>
-
+  
     <div class="header">
       <h1>Klienti / Dodávatelia</h1>
       <div>
@@ -45,6 +55,7 @@
         <a href="/dashboard.html" class="btn btn-secondary">Späť na Dashboard</a>
       </div>
     </div>
+  </div>
 
     <div class="card">
       <h3 id="formTitle">Pridať nový kontakt</h3>

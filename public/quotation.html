@@ -54,8 +54,8 @@
           width: 100%;
           font-size: 12px;
           color: #000;
-          position: relative; /* Dôležité pre absolútne umiestnenie pätičky */
-          min-height: 95vh; /* Zabezpečí, že pätička bude na spodku A4 */
+          position: relative;
+          min-height: 95vh;
         }
 
         #printSection table {
@@ -104,7 +104,6 @@
           height: 25px;
         }
 
-        /* OPRAVA PÄTIČKY: Fixné umiestnenie na spodku stránky */
         .print-footer-block {
           position: absolute;
           bottom: 0;
@@ -155,12 +154,6 @@
           <button class="btn btn-secondary" onclick="preparePrint()">
             🖨️ Vytlačiť / PDF
           </button>
-          <button class="btn btn-primary" id="downloadUblBtn" onclick="downloadUBL()" style="background-color: #6f42c1; display: none;">
-  📥 Stiahnuť UBL (XML)
-          </button>
-          <button class="btn btn-success" id="pushToFakturujBtn" onclick="pushToFakturuj()" style="background-color: #0056b3; display: none;">
-  🚀 Odoslať do Fakturuj.si
-          </button>
           <button class="btn btn-danger" onclick="discardDraft()">
             Zahodiť
           </button>
@@ -199,6 +192,14 @@
           >
             Uložiť ako kópiu
           </button>
+          
+          <button class="btn btn-primary" id="downloadUblBtn" onclick="downloadUBL()" style="background-color: #6f42c1; display: none;">
+            📥 Stiahnuť UBL (XML)
+          </button>
+          <button class="btn btn-success" id="pushToFakturujBtn" onclick="pushToFakturuj()" style="background-color: #0056b3; display: none;">
+            🚀 Odoslať do Fakturuj.si
+          </button>
+
           <button class="btn btn-success" onclick="saveQuotation(false)">
             Uložiť
           </button>
@@ -532,41 +533,33 @@
       </div>
     </div>
 
-    <!-- WEBOVÝ EDITOR (rovnaký ako predtým) -->
+    <!-- WEBOVÝ EDITOR -->
     <div id="itemDropdown" class="item-dropdown"></div>
+    
     <div id="clientModal" class="modal">
       <div class="modal-content">
         <div class="modal-header">
           <h2>Vybrať zákazníka</h2>
-          <span class="close-btn" onclick="closeModal('clientModal')"
-            >&times;</span
-          >
+          <span class="close-btn" onclick="closeModal('clientModal')">&times;</span>
         </div>
-        <input
-          type="text"
-          id="clientSearch"
-          class="search-input"
-          placeholder="Hľadať..."
-          onkeyup="filterList('client')"
-        />
+        <input type="text" id="clientSearch" class="search-input" placeholder="Hľadať..." onkeyup="filterList('client')" />
+        <div style="margin-bottom: 10px; padding-left: 5px;">
+            <label style="font-size: 13px; cursor: pointer; display: flex; align-items: center; color: #555;">
+                <input type="checkbox" id="searchAllClients" onchange="filterList('client')" style="margin-right: 8px; width: 16px; height: 16px;">
+                Hľadať vo všetkých firmách (aj nepriradených)
+            </label>
+        </div>
         <div id="clientList" class="list-container"></div>
       </div>
     </div>
+
     <div id="companyModal" class="modal">
       <div class="modal-content">
         <div class="modal-header">
           <h2>Vybrať dodávateľa</h2>
-          <span class="close-btn" onclick="closeModal('companyModal')"
-            >&times;</span
-          >
+          <span class="close-btn" onclick="closeModal('companyModal')">&times;</span>
         </div>
-        <input
-          type="text"
-          id="companySearch"
-          class="search-input"
-          placeholder="Hľadať..."
-          onkeyup="filterList('company')"
-        />
+        <input type="text" id="companySearch" class="search-input" placeholder="Hľadať..." onkeyup="filterList('company')" />
         <div id="companyList" class="list-container"></div>
       </div>
     </div>
@@ -577,20 +570,10 @@
           <label>Dodávateľ</label>
           <div class="preview-box">
             <div class="preview-info">
-              <div class="preview-name" id="previewCompanyName">
-                -- Nevybraná firma --
-              </div>
-              <div class="preview-details" id="previewCompanyDetails">
-                IČO: - | DIČ: -
-              </div>
+              <div class="preview-name" id="previewCompanyName">-- Nevybraná firma --</div>
+              <div class="preview-details" id="previewCompanyDetails">IČO: - | DIČ: -</div>
             </div>
-            <button
-              class="btn btn-primary btn-small"
-              type="button"
-              onclick="openModal('companyModal')"
-            >
-              Zmeniť
-            </button>
+            <button class="btn btn-primary btn-small" id="changeCompanyBtn" type="button" onclick="openModal('companyModal')">Zmeniť</button>
           </div>
           <input type="hidden" id="companySelect" />
         </div>
@@ -598,59 +581,49 @@
           <label>Odberateľ / Klient</label>
           <div class="preview-box">
             <div class="preview-info">
-              <div class="preview-name" id="previewClientName">
-                -- Nevybraný zákazník --
-              </div>
-              <div class="preview-details" id="previewClientDetails">
-                IČO: - | DIČ: -
-              </div>
+              <div class="preview-name" id="previewClientName">-- Nevybraný zákazník --</div>
+              <div class="preview-details" id="previewClientDetails">IČO: - | DIČ: -</div>
             </div>
-            <button
-              class="btn btn-primary btn-small"
-              type="button"
-              onclick="openModal('clientModal')"
-            >
-              Zmeniť
-            </button>
+            <button class="btn btn-primary btn-small" type="button" onclick="openModal('clientModal')">Zmeniť</button>
           </div>
           <input type="hidden" id="clientSelect" />
 
-          <div
-            id="finalRecipientContainer"
-            style="margin-top: 10px; display: none; align-items: center"
-          >
-            <input
-              type="checkbox"
-              id="showFinalRecipient"
-              onchange="saveDraft()"
-              style="
-                width: 18px;
-                height: 18px;
-                margin-right: 8px;
-                cursor: pointer;
-              "
-            />
-            <label
-              for="showFinalRecipient"
-              style="margin: 0; font-weight: normal; cursor: pointer"
-              >Zobraziť údaje konečného príjemcu</label
-            >
+          <div id="finalRecipientContainer" style="margin-top: 10px; display: none; align-items: center">
+            <input type="checkbox" id="showFinalRecipient" onchange="saveDraft()" style="width: 18px; height: 18px; margin-right: 8px; cursor: pointer;" />
+            <label for="showFinalRecipient" style="margin: 0; font-weight: normal; cursor: pointer">Zobraziť údaje konečného príjemcu</label>
           </div>
         </div>
       </div>
       <div class="form-row">
         <div class="form-group">
-          <label>Dátum vystavenia</label
-          ><input type="date" id="issueDate" onchange="saveDraft()" />
+          <label>Dátum vystavenia</label><input type="date" id="issueDate" onchange="saveDraft()" />
         </div>
         <div class="form-group">
-          <label>Dátum dodania</label
-          ><input type="date" id="deliveryDate" onchange="saveDraft()" />
+          <label>Dátum dodania</label><input type="date" id="deliveryDate" onchange="saveDraft()" />
         </div>
         <div class="form-group">
-          <label>Platnosť do / Splatnosť</label
-          ><input type="date" id="validUntil" onchange="saveDraft()" />
+          <label>Platnosť do / Splatnosť</label><input type="date" id="validUntil" onchange="saveDraft()" />
         </div>
+        <!-- NOVÉ: Stav CP (skryté pre ZP/PP) -->
+        <div class="form-group" id="cpStatusGroup" style="display: none;">
+          <label>Stav CP (Fakturuj.si)</label>
+          <select id="remoteStatusSelect" onchange="if(!currentSavedId) saveDraft();">
+            <option value="CREATED">Vytvorená</option>
+            <option value="SENT">Odoslaná</option>
+            <option value="APPROVED">Schválená</option>
+            <option value="REJECTED">Neschválená</option>
+            <option value="ORDERED">Objednaná</option>
+          </select>
+        </div>
+
+        <!-- NOVÉ: Zaškrtávacie políčko Zaplatená -->
+        <div class="form-group" id="paidStatusGroup" style="display: none;">
+          <label style="display:flex; align-items:center; cursor:pointer; margin-top: 25px;">
+            <input type="checkbox" id="isPaidCheckbox" onchange="togglePaidStatus()" style="width: 18px; height: 18px; margin-right: 8px;">
+            Zaplatená
+          </label>
+        </div>
+
       </div>
     </div>
 
@@ -658,13 +631,7 @@
       <table id="itemsTable">
         <thead>
           <tr>
-            <th width="40">
-              <input
-                type="checkbox"
-                id="selectAll"
-                onchange="toggleAll(this)"
-              />
-            </th>
+            <th width="40"><input type="checkbox" id="selectAll" onchange="toggleAll(this)" /></th>
             <th width="60">Kód</th>
             <th>Popis položky</th>
             <th width="70">Množ.</th>
@@ -679,12 +646,8 @@
         <tbody id="itemsBody"></tbody>
       </table>
       <div style="margin-top: 15px; display: flex; gap: 10px">
-        <button class="btn btn-primary" onclick="addRow()">
-          + Pridať položku
-        </button>
-        <button class="btn btn-warning" onclick="groupSelected()">
-          Spojiť vybrané (Schovať)
-        </button>
+        <button class="btn btn-primary" onclick="addRow()">+ Pridať položku</button>
+        <button class="btn btn-warning" onclick="groupSelected()">Spojiť vybrané (Schovať)</button>
       </div>
     </div>
 
