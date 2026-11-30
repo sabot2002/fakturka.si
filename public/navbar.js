@@ -24,7 +24,32 @@ async function renderGlobalDrafts() {
   );
   if (draftKeys.length === 0) return;
 
-  // Zvyšok logiky pre drafty...
+  let itemsHtml = "";
+  draftKeys.sort().reverse().forEach((key) => {
+    try {
+      const draft = JSON.parse(localStorage.getItem(key));
+      const type = key.startsWith("draft_zp_") ? "ZP" : key.startsWith("draft_pp_") ? "PP" : "CP";
+      const num = key.split("_").pop();
+      const typeLabel = type === "CP" ? "CP" : type === "ZP" ? "ZP" : "FA";
+      const itemCount = (draft.items || []).filter(i => i.desc && i.desc.trim()).length;
+      const dateStr = draft.issueDate || "";
+      itemsHtml += `<a href="/quotation.html?draft=${num}&type=${type}">
+        <strong>${typeLabel} #${num}</strong>
+        <span style="font-size:11px; color:#888; display:block;">${itemCount} položiek${dateStr ? " · " + dateStr : ""}</span>
+      </a>`;
+    } catch (e) { /* poškodený draft preskočíme */ }
+  });
+
+  if (!itemsHtml) return;
+
+  const container = document.createElement("div");
+  container.id = "globalDraftsMenu";
+  container.className = "nav-dropdown";
+  container.innerHTML = `
+    <span class="nav-dropdown-btn">📝 Rozpracované (${draftKeys.length}) ▼</span>
+    <div class="nav-dropdown-content">${itemsHtml}</div>
+  `;
+  navLinks.appendChild(container);
 }
 
 async function renderUserMenu() {
@@ -46,7 +71,6 @@ async function renderUserMenu() {
       const btnColor = isAdmin ? "#000000" : "#333333";
       const icon = isAdmin ? "🔓" : "🔐";
 
-      // POZOR: Odstránené class="btn", aby tlačidlo nededičovalo štýly z jednotlivých stránok (napr. margin-top: 20px v settings.html)
       const menuHtml = `
         <div style="display: flex; align-items: center; gap: 15px; white-space: nowrap;">
             <button id="globalAdminBtn" style="padding: 8px 12px; font-size: 13px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; background-color: ${btnBg}; color: ${btnColor}; box-shadow: 0 1px 3px rgba(0,0,0,0.2);" onclick="toggleGlobalAdmin()">
@@ -58,8 +82,9 @@ async function renderUserMenu() {
                 <a href="/dashboard.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">🏠 Dashboard</a>
                 <a href="/companies.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">🏢 Moje firmy</a>
                 <a href="/clients.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">👥 Klienti / Dodávatelia</a>
+                <a href="/sklad.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">📦 Sklad / Cenník</a>
                 <a href="/settings.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">⚙️ Nastavenia</a>
-                <a href="/index.html" onclick="localStorage.clear()" style="color: #dc3545; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px; border-top: 1px solid #eee;">🚪 Odhlásiť sa</a>
+                <a href="/index.html" onclick="localStorage.clear(); sessionStorage.clear();" style="color: #dc3545; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px; border-top: 1px solid #eee;">🚪 Odhlásiť sa</a>
               </div>
             </div>
         </div>

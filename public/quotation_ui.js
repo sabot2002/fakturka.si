@@ -195,10 +195,27 @@ function handleItemSearch(inputElement) {
   
   if (query.length < 1) { dropdown.style.display = "none"; return; }
 
-  const matches = skladItems.filter((item) => {
+    let matches = skladItems.filter((item) => {
     const code = String(item["Kód"] || "").toLowerCase();
     const name = String(item["Názov *"] || item["Názov"] || "").toLowerCase();
     return code.includes(query) || name.includes(query);
+  });
+
+  // NOVÉ: Zoradenie výsledkov priamo pred vykreslením
+  matches.sort((a, b) => {
+      const codeA = String(a["Kód"] || "").trim();
+      const codeB = String(b["Kód"] || "").trim();
+      
+      // Extrahujeme čísla (ak sú kódy čisté čísla, zoradí ich to 1, 2, 10, 11...)
+      const numA = parseInt(codeA, 10);
+      const numB = parseInt(codeB, 10);
+      
+      // Ak sú obe čísla, zoradíme ich numericky
+      if (!isNaN(numA) && !isNaN(numB)) {
+          return numA - numB;
+      }
+      // Ak nie sú čísla, zoradíme abecedne
+      return codeA.localeCompare(codeB);
   });
 
   if (matches.length === 0) { dropdown.style.display = "none"; return; }
@@ -209,9 +226,16 @@ function handleItemSearch(inputElement) {
     div.className = "item-dropdown-item";
     const code = item["Kód"] || "";
     const name = item["Názov *"] || item["Názov"] || "";
-    let price = item["Cena bez DPH *"];
-    if (typeof price === "string") price = price.replace(",", ".");
-    const numericPrice = parseFloat(price) || 0;
+        let numericPrice = 0;
+    // Čítame z nového JSON formátu
+    if (item["Ceny"] && item["Ceny"]["EUR"]) {
+        numericPrice = parseFloat(item["Ceny"]["EUR"].price) || 0;
+    } else {
+        // Fallback pre staré položky
+        let price = item["Cena bez DPH *"] || 0;
+        if (typeof price === "string") price = price.replace(",", ".");
+        numericPrice = parseFloat(price) || 0;
+    }
     const formattedPrice = numericPrice.toFixed(2) + " €";
 
     div.innerHTML = `
@@ -240,10 +264,25 @@ function selectItemFromDropdown(item) {
   activeInputElement.value = item["Názov *"] || item["Názov"] || "";
   row.querySelector(".item-code").value = item["Kód"] || "";
   row.querySelector(".item-unit").value = item["Merná jednotka"] || "ks";
-  let cena = item["Cena bez DPH *"];
-  if (typeof cena === "string") cena = cena.replace(",", ".");
-  row.querySelector(".item-price").value = parseFloat(cena) || 0;
-  row.querySelector(".item-vat").value = parseFloat(item["DPH %"]) || 0;
+  
+  let cena = 0;
+  let vat = 0;
+  
+  // Čítame z nového JSON formátu
+  if (item["Ceny"] && item["Ceny"]["EUR"]) {
+      cena = parseFloat(item["Ceny"]["EUR"].price) || 0;
+      vat = parseFloat(item["Ceny"]["EUR"].vatRate) || 0;
+  } else {
+      // Fallback pre staré položky
+      let rawCena = item["Cena bez DPH *"] || 0;
+      if (typeof rawCena === "string") rawCena = rawCena.replace(",", ".");
+      cena = parseFloat(rawCena) || 0;
+      vat = parseFloat(item["DPH %"]) || 0;
+  }
+
+  row.querySelector(".item-price").value = cena;
+  row.querySelector(".item-vat").value = vat;
+  
   calculateTotals();
   if (!currentSavedId) saveDraft();
 }

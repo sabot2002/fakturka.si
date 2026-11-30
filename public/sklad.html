@@ -1,0 +1,538 @@
+<!doctype html>
+<html lang="sk">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Sklad | Fakturka.si</title>
+    <link rel="stylesheet" href="/navbar.css" />
+    <style>
+      body { font-family: -apple-system, sans-serif; background-color: #f4f7f6; margin: 0; padding: 20px; }
+      .sticky-top { position: sticky; top: 0; z-index: 100; background-color: #f4f7f6; padding-top: 20px; margin-top: -20px; padding-bottom: 10px; box-shadow: 0 4px 6px -4px rgba(0,0,0,0.1); margin-bottom: 20px; }
+      .header { display: flex; justify-content: space-between; align-items: center; margin-top: 15px; }
+      
+      .layout { display: flex; gap: 20px; height: calc(100vh - 180px); }
+      .sidebar { flex: 0 0 380px; background: white; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); display: flex; flex-direction: column; overflow: hidden; }
+      .main-content { flex: 1; background: white; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); padding: 30px; overflow-y: auto; }
+      
+      .search-box { padding: 15px; border-bottom: 1px solid #eee; display: flex; flex-direction: column; gap: 10px; }
+      .search-box input { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+      .sort-controls { display: flex; gap: 10px; align-items: center; }
+      .sort-controls select { flex: 1; padding: 8px; border: 1px solid #ccc; border-radius: 4px; }
+      .sort-controls button { padding: 8px 12px; border: 1px solid #ccc; background: #fff; border-radius: 4px; cursor: pointer; font-weight: bold; }
+      
+      .items-list { flex: 1; overflow-y: auto; }
+      .item-row { padding: 15px; border-bottom: 1px solid #eee; cursor: pointer; transition: background 0.2s; }
+      .item-row:hover, .item-row.active { background: #eef2f5; border-left: 4px solid #0056b3; }
+      .item-name { font-weight: bold; color: #333; margin-bottom: 5px; }
+      .item-code { font-size: 12px; color: #666; }
+      
+      .form-group { margin-bottom: 20px; }
+      .form-row { display: flex; gap: 20px; }
+      .form-row .form-group { flex: 1; }
+      label { display: block; margin-bottom: 5px; font-weight: bold; color: #555; font-size: 14px; }
+      input, select, textarea { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; font-family: inherit; }
+      
+      .price-row { display: flex; gap: 15px; margin-bottom: 10px; align-items: flex-end; background: #f8f9fa; padding: 15px; border-radius: 6px; border: 1px solid #eee; }
+      .price-row .form-group { margin-bottom: 0; }
+      .btn-remove-price { background: #dc3545; color: white; border: none; padding: 10px 15px; border-radius: 4px; cursor: pointer; font-weight: bold; }
+      
+      .btn { padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; color: white; }
+      .btn-primary { background: #0056b3; }
+      .btn-success { background: #28a745; }
+      .btn-danger { background: #dc3545; }
+      .btn-secondary { background: #6c757d; }
+      .btn-small { padding: 8px 12px; font-size: 13px; }
+      .actions { margin-top: 30px; display: flex; gap: 10px; padding-top: 20px; border-top: 1px solid #eee; }
+      /* Štýly pre Toast notifikáciu */
+      #toast-container { position: fixed; bottom: 20px; right: 20px; z-index: 10000; display: flex; flex-direction: column; gap: 10px; }
+      .toast { background: #28a745; color: white; padding: 15px 25px; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); font-weight: bold; opacity: 0; transform: translateY(20px); transition: opacity 0.3s, transform 0.3s; display: flex; align-items: center; gap: 10px; }
+      .toast.show { opacity: 1; transform: translateY(0); }
+      .toast.error { background: #dc3545; }
+    </style>
+  </head>
+  <body>
+    <div id="toast-container"></div>
+    <!-- OVERLAY PRE SYNCHRONIZÁCIU -->
+    <div id="syncOverlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); z-index: 9999; color: white; text-align: center; padding-top: 20%; font-size: 24px; font-weight: bold; backdrop-filter: blur(3px);">
+      <div style="font-size: 50px; margin-bottom: 20px;">⏳</div>
+      <span id="syncOverlayText">Synchronizujem...</span>
+      <div style="font-size: 16px; font-weight: normal; margin-top: 15px; color: #ccc;">
+        Prosím, nezatvárajte túto stránku. Môže to trvať niekoľko minút.
+      </div>
+    </div>
+    <div class="sticky-top">
+      <div class="top-nav" id="mainTopNav">
+        <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
+        <div class="top-nav-links"></div>
+      </div>
+            <div class="header">
+        <h1>Sklad / Cenník</h1>
+        <div style="display: flex; gap: 10px; align-items: center;">
+          <button class="btn btn-primary" onclick="syncItems('sync')">Synchronizuj s fakturuj.si</button>
+          
+          <!-- TENTO BLOK BUDE VIDITEĽNÝ LEN PRE ADMINA -->
+          <div id="adminActions" style="display: none; gap: 10px;">
+            <button class="btn btn-warning" onclick="syncItems('pull')" style="color: #000;">Stiahni z fakturuj.si (prepíše všetky údaje)</button>
+            <button class="btn btn-success" onclick="syncItems('push')">Odošli na fakturuj.si</button>
+          </div>
+
+          <button class="btn btn-success" onclick="tryResetForm()" style="background: #17a2b8; margin-left: 10px;">+ Nová položka</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="layout">
+      <div class="sidebar">
+        <div class="search-box">
+          <input type="text" id="searchInput" placeholder="Hľadať podľa názvu alebo kódu..." onkeyup="renderList()" />
+          
+          <!-- NOVÉ: Ovládanie triedenia -->
+          <div class="sort-controls">
+            <select id="sortSelect" onchange="renderList()">
+              <option value="code">Triediť podľa Kódu</option>
+              <option value="name">Triediť podľa Názvu</option>
+              <option value="price">Triediť podľa Ceny</option>
+              <option value="stock">Triediť podľa Množstva</option>
+            </select>
+            <button type="button" id="sortDirBtn" onclick="toggleSortDir()" title="Prepnúť smer triedenia">⬆️</button>
+          </div>
+        </div>
+        <div class="items-list" id="itemsList"></div>
+      </div>
+
+      <div class="main-content">
+        <h2 id="formTitle" style="margin-top: 0; color: #0056b3;">Nová položka</h2>
+        <form id="itemForm" onsubmit="saveItem(event)" oninput="markDirty()">
+          <input type="hidden" id="itemId" value="" />
+          
+          <div class="form-row">
+            <div class="form-group" style="flex: 2;">
+              <label>Názov položky (povinné) *</label>
+              <input type="text" id="itemName" required />
+            </div>
+            <div class="form-group">
+              <label>Kód / SKU (nepovinné)</label>
+              <input type="text" id="itemCode" oninput="checkDuplicateCode()" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Popis (nepovinné)</label>
+            <textarea id="itemDesc" rows="3"></textarea>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label>Merná jednotka (povinné)</label>
+              <input type="text" id="itemUnit" value="ks" required />
+            </div>
+            <div class="form-group">
+              <label>Množstvo na sklade (nepovinné)</label>
+              <input type="number" id="itemStock" value="0" />
+            </div>
+            <div class="form-group">
+              <label>Minimálna zásoba (nepovinné)</label>
+              <input type="number" id="itemMinStock" value="0" />
+            </div>
+          </div>
+
+          <h3 style="margin-top: 30px; border-bottom: 1px solid #eee; padding-bottom: 10px; color: #0056b3;">Ceny a DPH</h3>
+          <div id="pricesContainer"></div>
+          
+          <button type="button" class="btn btn-secondary btn-small" onclick="addNewPriceRow()" style="margin-bottom: 20px;">+ Pridať menu</button>
+          
+          <div class="actions">
+            <button type="submit" class="btn btn-primary">Uložiť položku</button>
+            <button type="button" class="btn btn-danger" id="deleteBtn" style="display: none;" onclick="deleteItem()">Vymazať</button>
+            <button type="button" class="btn btn-secondary" id="cancelBtn" style="display: none;" onclick="tryResetForm()">Zrušiť</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script src="/navbar.js"></script>
+    <script>
+      let allItems = [];
+      let isDirty = false;
+      let sortDir = "asc"; // Predvolene vzostupne
+      const currencies = ["EUR", "CZK", "USD", "GBP", "PLN", "HUF"];
+
+      window.onload = () => { 
+          loadItems(); 
+          checkAdminRights();
+      };
+
+      async function checkAdminRights() {
+          try {
+              const res = await fetch("/api/auth/status");
+              const data = await res.json();
+              const isAdmin = (data.user && data.user.isAdmin) || sessionStorage.getItem("adminPwd");
+              if (isAdmin) document.getElementById("adminActions").style.display = "flex";
+              else document.getElementById("adminActions").style.display = "none";
+          } catch (e) { console.error("Nepodarilo sa overiť admin práva", e); }
+      }
+      
+      function toggleSortDir() {
+          sortDir = sortDir === "asc" ? "desc" : "asc";
+          document.getElementById("sortDirBtn").textContent = sortDir === "asc" ? "⬆️" : "⬇️";
+          renderList();
+      }
+
+      async function syncItems(action) {
+        if (isDirty) {
+            if (!confirm("Máte neuložené zmeny v editore. Chcete ich zahodiť a pokračovať v synchronizácii?")) return;
+        }
+
+        let companyId = localStorage.getItem("activeCompanyId");
+        if (!companyId) return alert("Najprv vyberte aktívnu firmu v Dashboarde.");
+
+        let confirmMsg = "";
+        if (action === 'pull') confirmMsg = "POZOR: Táto akcia vymaže všetky lokálne položky a nahradí ich tými z Fakturuj.si. Pokračovať?";
+        if (action === 'push') confirmMsg = "Táto akcia odošle všetky lokálne položky do Fakturuj.si. Pokračovať?";
+        if (action === 'sync') confirmMsg = "Prebehne obojsmerná synchronizácia. Pokračovať?";
+        
+        if (!confirm(confirmMsg)) return;
+
+        const overlay = document.getElementById("syncOverlay");
+        const overlayText = document.getElementById("syncOverlayText");
+        
+        if (action === 'pull') overlayText.textContent = "Sťahujem položky z Fakturuj.si...";
+        else if (action === 'push') overlayText.textContent = "Odosielam položky na Fakturuj.si...";
+        else overlayText.textContent = "Synchronizujem položky...";
+        
+        overlay.style.display = 'block';
+
+        try {
+            const res = await fetch(`/api/sync/items/${action}`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ companyId })
+            });
+            const data = await res.json();
+            if (data.success) {
+                alert(data.message);
+                isDirty = false;
+                resetForm();
+                loadItems();
+            } else {
+                alert("Chyba: " + data.error);
+            }
+        } catch (err) {
+            alert("Chyba pri komunikácii so serverom.");
+        } finally {
+            overlay.style.display = 'none';
+        }
+      }
+
+      window.onbeforeunload = function() {
+        if (isDirty) return "Máte neuložené zmeny. Naozaj chcete odísť?";
+      };
+
+      function markDirty() { isDirty = true; }
+
+      function checkDirty() {
+        if (isDirty) return confirm("Máte neuložené zmeny. Chcete ich zahodiť?");
+        return true;
+      }
+
+      function loadItems() {
+        fetch("/api/items")
+          .then(res => res.json())
+          .then(data => { allItems = data; renderList(); });
+      }
+
+      function renderList() {
+        const query = document.getElementById("searchInput").value.toLowerCase();
+        const list = document.getElementById("itemsList");
+        list.innerHTML = "";
+
+        let filtered = allItems.filter(i => 
+            (i["Názov *"] || "").toLowerCase().includes(query) || 
+            (i["Kód"] || "").toLowerCase().includes(query)
+        );
+
+        // NOVÉ: Triedenie
+        const sortBy = document.getElementById("sortSelect").value;
+        
+        filtered.sort((a, b) => {
+            let valA, valB;
+
+            if (sortBy === "code") {
+                valA = String(a["Kód"] || "").toLowerCase();
+                valB = String(b["Kód"] || "").toLowerCase();
+                // localeCompare s numeric:true zaručí správne zoradenie čísel 2, 10, 11...
+                return sortDir === "asc" 
+                    ? valA.localeCompare(valB, undefined, { numeric: true }) 
+                    : valB.localeCompare(valA, undefined, { numeric: true });
+            }
+            if (sortBy === "name") {
+                valA = String(a["Názov *"] || "").toLowerCase();
+                valB = String(b["Názov *"] || "").toLowerCase();
+                return sortDir === "asc" ? valA.localeCompare(valB) : valB.localeCompare(valA);
+            }
+            if (sortBy === "price") {
+                let getPrice = (item) => {
+                    if (item.Ceny && item.Ceny["EUR"]) return item.Ceny["EUR"].price;
+                    return parseFloat(item["Cena bez DPH *"]) || 0;
+                };
+                valA = getPrice(a);
+                valB = getPrice(b);
+                return sortDir === "asc" ? valA - valB : valB - valA;
+            }
+            if (sortBy === "stock") {
+                valA = parseInt(a["Množstvo na sklade"]) || 0;
+                valB = parseInt(b["Množstvo na sklade"]) || 0;
+                return sortDir === "asc" ? valA - valB : valB - valA;
+            }
+            return 0;
+        });
+
+        if (filtered.length === 0) {
+            list.innerHTML = '<div style="padding: 15px; text-align: center; color: #666;">Žiadne položky.</div>';
+            return;
+        }
+
+        filtered.forEach(item => {
+          const div = document.createElement("div");
+          div.className = "item-row";
+          if (document.getElementById("itemId").value === item._id) div.classList.add("active");
+          div.onclick = () => { if (checkDirty()) editItem(item); };
+          
+          let priceEur = 0;
+          if (item.Ceny && item.Ceny["EUR"]) priceEur = item.Ceny["EUR"].price;
+          else priceEur = item["Cena bez DPH *"] || 0;
+
+          div.innerHTML = `
+            <div class="item-name">${item["Názov *"]}</div>
+            <div class="item-code">Kód: ${item["Kód"] || "-"} | Cena: ${priceEur} €</div>
+          `;
+          list.appendChild(div);
+        });
+      }
+
+      function editItem(item) {
+        document.getElementById("itemId").value = item._id || "";
+        document.getElementById("itemCode").value = item["Kód"] || "";
+        document.getElementById("itemName").value = item["Názov *"] || "";
+        document.getElementById("itemDesc").value = item["Popis"] || "";
+        document.getElementById("itemUnit").value = item["Merná jednotka"] || "ks";
+        document.getElementById("itemStock").value = item["Množstvo na sklade"] || 0;
+        document.getElementById("itemMinStock").value = item["Minimálna zásoba"] || 0;
+
+        document.getElementById("pricesContainer").innerHTML = "";
+        if (item.Ceny && Object.keys(item.Ceny).length > 0) {
+            for (let curr in item.Ceny) {
+                addPriceRow(curr, item.Ceny[curr].price, item.Ceny[curr].vatRate);
+            }
+        } else {
+            addPriceRow("EUR", item["Cena bez DPH *"] || 0, item["DPH %"] || 0);
+        }
+        
+        updateRemoveButtons();
+
+        document.getElementById("formTitle").textContent = "Upraviť položku: " + item["Názov *"];
+        document.getElementById("deleteBtn").style.display = "inline-block";
+        document.getElementById("cancelBtn").style.display = "inline-block";
+        
+        isDirty = false; 
+        renderList();
+      }
+
+      function addPriceRow(currency = "EUR", price = 0, vat = 0) {
+        const container = document.getElementById("pricesContainer");
+        if (document.querySelector(`.price-row[data-currency="${currency}"]`) && currency !== "") return;
+
+        const div = document.createElement("div");
+        div.className = "price-row";
+        div.dataset.currency = currency;
+        
+        let options = `<option value="">-- Vyberte menu --</option>` + currencies.map(c => `<option value="${c}" ${c === currency ? 'selected' : ''}>${c}</option>`).join("");
+
+        div.innerHTML = `
+            <div class="form-group" style="flex: 1;">
+                <label>Mena (povinné)</label>
+                <select class="price-currency" onchange="updateRowCurrency(this)" required>${options}</select>
+            </div>
+            <div class="form-group" style="flex: 2;">
+                <label>Cena bez DPH (povinné)</label>
+                <input type="number" step="0.01" class="price-amount" value="${price}" required />
+            </div>
+            <div class="form-group" style="flex: 1;">
+                <label>DPH % (povinné)</label>
+                <input type="number" class="price-vat" value="${vat}" required />
+            </div>
+            <button type="button" class="btn-remove-price" onclick="removePriceRow(this)">X</button>
+        `;
+        container.appendChild(div);
+        updateRemoveButtons();
+      }
+
+      function addNewPriceRow() {
+          const existingCurrencies = Array.from(document.querySelectorAll('.price-currency')).map(s => s.value);
+          const available = currencies.filter(c => !existingCurrencies.includes(c));
+          if (available.length === 0) return alert("Všetky dostupné meny sú už pridané.");
+          addPriceRow(available[0], 0, 0);
+          markDirty();
+      }
+
+      function updateRowCurrency(selectEl) {
+          const row = selectEl.closest('.price-row');
+          row.dataset.currency = selectEl.value;
+          markDirty();
+      }
+
+      function removePriceRow(btn) {
+          if (document.querySelectorAll('.price-row').length > 1) {
+              btn.closest('.price-row').remove();
+              updateRemoveButtons();
+              markDirty();
+          }
+      }
+
+      function updateRemoveButtons() {
+          const rows = document.querySelectorAll('.price-row');
+          const btns = document.querySelectorAll('.btn-remove-price');
+          btns.forEach(btn => {
+              if (rows.length === 1) btn.style.display = 'none';
+              else btn.style.display = 'block';
+          });
+      }
+
+      function tryResetForm() {
+          if (checkDirty()) resetForm();
+      }
+
+      function resetForm() {
+        document.getElementById("itemForm").reset();
+        document.getElementById("itemId").value = "";
+        
+        // NOVÉ: Automatické predvyplnenie nasledujúceho kódu
+        let maxCode = 0;
+        allItems.forEach(item => {
+            const code = String(item["Kód"] || "").trim();
+            // Berieme do úvahy len kódy, ktoré sú čisté čísla (napr. "1", "10", nie "test")
+            if (/^\d+$/.test(code)) {
+                const num = parseInt(code, 10);
+                if (num > maxCode) maxCode = num;
+            }
+        });
+        document.getElementById("itemCode").value = maxCode > 0 ? maxCode + 1 : "1";
+
+        document.getElementById("pricesContainer").innerHTML = "";
+        addPriceRow("EUR", 0, 0);
+        document.getElementById("formTitle").textContent = "Nová položka";
+        document.getElementById("deleteBtn").style.display = "none";
+        document.getElementById("cancelBtn").style.display = "none";
+        
+        isDirty = false;
+        renderList();
+      }
+
+      function saveItem(e) {
+        e.preventDefault();
+        const id = document.getElementById("itemId").value;
+        
+        let pricesObj = {};
+        let isValid = true;
+        document.querySelectorAll(".price-row").forEach(row => {
+            const curr = row.querySelector(".price-currency").value;
+            if (!curr) { isValid = false; return; }
+            const price = parseFloat(row.querySelector(".price-amount").value) || 0;
+            const vat = parseFloat(row.querySelector(".price-vat").value) || 0;
+            pricesObj[curr] = { price: price, vatRate: vat };
+        });
+
+        if (!isValid) return alert("Musíte vybrať menu pre každú cenu.");
+
+        const itemData = {
+          "Kód": document.getElementById("itemCode").value,
+          "Názov *": document.getElementById("itemName").value,
+          "Popis": document.getElementById("itemDesc").value,
+          "Merná jednotka": document.getElementById("itemUnit").value || "ks",
+          "Množstvo na sklade": parseInt(document.getElementById("itemStock").value) || 0,
+          "Minimálna zásoba": parseInt(document.getElementById("itemMinStock").value) || 0,
+          "Ceny": pricesObj
+        };
+
+        const method = id ? "PUT" : "POST";
+        const url = id ? `/api/items/${id}` : "/api/items";
+                // Zistíme, či ide o novú položku (predtým, než resetForm vymaže ID)
+        const isNew = !id; 
+
+                fetch(url, {
+          method: method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(itemData)
+        })
+        .then(res => res.json())
+        .then(data => {
+          if (data.success || data.item) {
+            isDirty = false;
+            
+            // Najprv načítame nové dáta zo servera, až potom resetujeme formulár
+            fetch("/api/items")
+              .then(res => res.json())
+              .then(newItems => {
+                  allItems = newItems;
+                  resetForm();
+                  renderList();
+                  
+                  if (isNew) showToast("✅ Nová položka bola úspešne vytvorená.");
+                  else showToast("💾 Zmeny boli úspešne uložené.");
+              });
+              
+          } else {
+            // Ak server vráti chybu (napr. duplicitný kód)
+            showToast("❌ " + (data.error || "Chyba pri ukladaní."), true);
+          }
+        })
+        .catch(err => {
+            showToast("❌ Chyba komunikácie so serverom.", true);
+        });
+
+      }
+
+      function deleteItem() {
+        const id = document.getElementById("itemId").value;
+        if (!id) return;
+        if (!confirm("Naozaj chcete vymazať túto položku?")) return;
+
+        fetch(`/api/items/${id}`, { method: "DELETE" })
+          .then(res => res.json())
+          .then(data => {
+            if (data.success) {
+              isDirty = false;
+              resetForm();
+              loadItems();
+            }
+          });
+      }
+        function checkDuplicateCode() {
+          const input = document.getElementById("itemCode");
+          const code = input.value.trim();
+          const currentId = document.getElementById("itemId").value;
+
+          if (!code) {
+              input.style.borderColor = "#ccc";
+              return;
+          }
+
+          // Zistíme, či kód existuje u inej položky
+          const isDuplicate = allItems.some(item => 
+              String(item["Kód"] || "").trim() === code && String(item._id) !== String(currentId)
+          );
+
+          if (isDuplicate) {
+              input.style.borderColor = "#dc3545"; // Červený rámik
+              input.style.backgroundColor = "#fff5f5";
+              input.title = "Tento kód už používa iná položka!";
+          } else {
+              input.style.borderColor = "#28a745"; // Zelený rámik (OK)
+              input.style.backgroundColor = "#f4fff4";
+              input.title = "Kód je voľný";
+          }
+      }
+      
+      resetForm();
+    </script>
+  </body>
+</html>

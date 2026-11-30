@@ -102,8 +102,14 @@ function loadSklad(companyId = null) {
     .then(async (res) => {
       if (!res.ok) { const err = await res.json(); throw new Error(err.error || "Server neodpovedá."); }
       return res.json();
-    }).then((data) => {
-      skladItems = data.map((item) => { const cleanItem = {}; for (let key in item) { if (item.hasOwnProperty(key)) cleanItem[key.trim()] = item[key]; } return cleanItem; });
+      }).then((data) => {
+      // Zoradenie podľa kódu (numericky)
+      const sortedData = data.sort((a, b) => {
+          const codeA = String(a["Kód"] || "");
+          const codeB = String(b["Kód"] || "");
+          return codeA.localeCompare(codeB, undefined, { numeric: true });
+      });
+      skladItems = sortedData.map((item) => { const cleanItem = {}; for (let key in item) { if (item.hasOwnProperty(key)) cleanItem[key.trim()] = item[key]; } return cleanItem; });
       window.isSkladValid = true;
     }).catch((err) => {
       console.error(err); skladItems = []; window.isSkladValid = false;
@@ -182,7 +188,15 @@ function initEditor(idParam, draftParam, fromParam, defaultCompanyId, fromZpPara
       document.getElementById("pageTitle").innerHTML = `Nová ${title} (koncept ${currentDraftNum})`;
       loadDraft(defaultCompanyId);
     } else {
-      currentDraftNum = Date.now().toString().slice(-4);
+            const urlDraft = new URLSearchParams(window.location.search).get("draft");
+      if (urlDraft) {
+          currentDraftNum = urlDraft;
+      } else {
+          const lastKey = localStorage.getItem("last_draft_num");
+          const candidate = lastKey || Date.now().toString().slice(-4);
+          currentDraftNum = candidate;
+          localStorage.setItem("last_draft_num", candidate);
+      }
       if (typeParam === "ZP") docType = "ZP";
       else if (typeParam === "PP") docType = "PP";
       let title = docType === "ZP" ? "Zálohová faktúra" : docType === "PP" ? "Faktúra" : "Cenová ponuka";

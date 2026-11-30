@@ -158,8 +158,8 @@
                 <strong>Uistite sa, že máte vypnutý Testovací režim, inak sa nič neodošle.</strong>
             </p>
             <div style="display: flex; gap: 10px;">
-                <button type="button" class="btn" style="width: auto; margin-top: 0; background: #17a2b8;" onclick="syncToFakturuj('clients')">Synchronizovať kontakty</button>
-                <button type="button" class="btn" style="width: auto; margin-top: 0; background: #28a745;" onclick="syncToFakturuj('items')">Synchronizovať cenník (XLSX)</button>
+                <button type="button" id="syncClientsBtn" class="btn" style="width: auto; margin-top: 0; background: #17a2b8;" onclick="syncToFakturuj('clients')">Synchronizovať kontakty</button>
+                <button type="button" id="syncItemsBtn" class="btn" style="width: auto; margin-top: 0; background: #28a745;" onclick="syncToFakturuj('items')">Synchronizovať cenník (XLSX)</button>
             </div>
         </div>
 
@@ -377,17 +377,39 @@
           });
       });
       
-      async function syncToFakturuj(type) {
-        const selectedCompanyId = document.getElementById("settingsCompanySelector").value;
-        if (!selectedCompanyId) return alert("Najprv vyberte firmu.");
-        if (!confirm(`Naozaj chcete odoslať ${type === 'clients' ? 'kontakty' : 'cenník'} do Fakturuj.si pre túto firmu?`)) return;
-        try {
-            const response = await fetch(`/api/sync/${type}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId: selectedCompanyId }) });
-            const data = await response.json();
-            if (data.success) alert(data.message);
-            else alert("Chyba: " + data.error);
-        } catch (err) { alert("Chyba pri komunikácii so serverom."); }
-      }
+  async function syncToFakturuj(type) {
+  const selectedCompanyId = document.getElementById("settingsCompanySelector").value;
+  if (!selectedCompanyId) return alert("Najprv vyberte firmu.");
+  
+  const btn = document.getElementById(type === 'clients' ? 'syncClientsBtn' : 'syncItemsBtn');
+  const originalText = btn.innerHTML;
+
+  if (type === 'items') {
+      if (!confirm("Synchronizácia cenníka môže trvať niekoľko minút (napr. 200 položiek = cca 5 minút) z dôvodu ochrany proti preťaženiu API.\n\nNeodchádzajte počas toho zo stránky. Pokračovať?")) return;
+      btn.innerHTML = "⏳ Synchronizujem (môže trvať minúty)...";
+  } else {
+      if (!confirm(`Naozaj chcete odoslať kontakty do Fakturuj.si pre túto firmu?`)) return;
+      btn.innerHTML = "⏳ Synchronizujem...";
+  }
+  
+  btn.disabled = true;
+
+  try {
+      const response = await fetch(`/api/sync/${type}`, { 
+          method: "POST", 
+          headers: { "Content-Type": "application/json" }, 
+          body: JSON.stringify({ companyId: selectedCompanyId }) 
+      });
+      const data = await response.json();
+      if (data.success) alert(data.message);
+      else alert("Chyba: " + data.error);
+  } catch (err) { 
+      alert("Chyba pri komunikácii so serverom. Možno bolo spojenie prerušené.");
+  } finally {
+      btn.innerHTML = originalText;
+      btn.disabled = false;
+  }
+}
 
       function exportItems() {
         const fileName = document.getElementById("itemsFileName").value;

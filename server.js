@@ -7,7 +7,7 @@ const xlsx = require("xlsx");
 const multer = require("multer");
 const { XMLBuilder, XMLParser } = require("fast-xml-parser");
 const axios = require("axios");
-
+const nodemailer = require("nodemailer");
 const app = express();
 const PORT = process.env.PORT || 8080;
 
@@ -142,37 +142,131 @@ app.post("/api/settings", (req, res) => {
 // --- SKLAD ---
 app.get("/api/items", (req, res) => {
   try {
-    const fileName = req.query.fileName || "sablona-sklad.xlsx";
-    const filePath = path.join(__dirname, fileName);
-    if (!fs.existsSync(filePath)) throw new Error(`Súbor s položkami "${fileName}" sa nenašiel.`);
-    const workbook = xlsx.readFile(filePath);
-    const worksheet = workbook.Sheets[workbook.SheetNames[0]];
-    res.json(xlsx.utils.sheet_to_json(worksheet));
-  } catch (error) { res.status(404).json({ error: error.message }); }
+    let items = JSON.parse(fs.readFileSync(itemsPath, "utf8"));
+    let changed = false;
+    
+    // Zistíme, či každá položka má unikátne _id (potrebné pre editáciu)
+    items = items.map((item, i) => {
+       if (!item._id) { 
+           item._id = Date.now().toString() + i; 
+           changed = true; 
+       }
+       return item;
+    });
+    
+    if (changed) fs.writeFileSync(itemsPath, JSON.stringify(items, null, 2));
+    res.json(items);
+  } catch (error) { res.status(500).json({ error: error.message }); }
+});
+app.post("/api/items", (req, res) => {
+  try {
+    let items = JSON.parse(fs.readFileSync(itemsPath, "utf8"));
+    const newItem = req.body;
+    const code = String(newItem["Kód"] || "").trim();
+
+    // KONTROLA DUPLICITY
+    if (code && items.some(i => String(i["Kód"] || "").trim() === code)) {
+        return res.status(400).json({ error: "Položka s týmto kódom už existuje!" });
+    }
+
+    newItem._id = Date.now().toString();
+    newItem.localChanged = true; 
+    items.push(newItem);
+    fs.writeFileSync(itemsPath, JSON.stringify(items, null, 2));
+    res.json({ success: true, item: newItem });
+  } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+app.put("/api/items/:id", (req, res) => {
+  try {
+    let items = JSON.parse(fs.readFileSync(itemsPath, "utf8"));
+    const index = items.findIndex(i => String(i._id) === String(req.params.id));
+    
+    if (index !== -1) {
+      const code = String(req.body["Kód"] || "").trim();
+      
+      // KONTROLA DUPLICITY (okrem seba samého)
+      if (code && items.some((i, idx) => idx !== index && String(i["Kód"] || "").trim() === code)) {
+          return res.status(400).json({ error: "Iná položka s týmto kódom už existuje!" });
+      }
+
+      items[index] = { ...items[index], ...req.body, localChanged: true };
+      fs.writeFileSync(itemsPath, JSON.stringify(items, null, 2));
+      res.json({ success: true });
+    } else {
+      res.status(404).json({ error: "Položka sa nenašla." });
+    }
+  } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+app.delete("/api/items/:id", (req, res) => {
+  try {
+    let items = JSON.parse(fs.readFileSync(itemsPath, "utf8"));
+    items = items.filter(i => String(i._id) !== String(req.params.id));
+    fs.writeFileSync(itemsPath, JSON.stringify(items, null, 2));
+    res.json({ success: true });
+  } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
 app.get("/api/items/download", (req, res) => {
   try {
-    const fileName = req.query.fileName || "sablona-sklad.xlsx";
-    const filePath = path.join(__dirname, fileName);
-    if (!fs.existsSync(filePath)) return res.status(404).send("Súbor sa nenašiel.");
-    res.download(filePath, fileName);
-  } catch (error) { res.status(500).send("Chyba pri sťahovaní súboru."); }
+    // Načítame položky z JSONu
+    const items = JSON.parse(fs.readFileSync(itemsPath, "utf8"));
+    
+    // Vytvoríme Excel hárky z JSON dát
+    const ws = xlsx.utils.json_to_sheet(items);
+    const wb = xlsx.utils.book_new();
+    xlsx.utils.book_append_sheet(wb, ws, "Sklad");
+    
+    // Vygenerujeme binárny buffer
+    const buf = xlsx.write(wb, { type: "buffer", bookType: "xlsx" });
+    
+    // Odošleme ako súbor na stiahnutie
+    res.setHeader("Content-Disposition", 'attachment; filename="sablona-sklad.xlsx"');
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.send(buf);
+  } catch (error) { 
+    res.status(500).send("Chyba pri exporte do Excelu: " + error.message); 
+  }
 });
 
 app.post("/api/items/upload", upload.single('file'), (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "Nebol nahratý žiadny súbor." });
-    const targetFileName = req.body.fileName || "sablona-sklad.xlsx";
-    const targetPath = path.join(__dirname, targetFileName);
-    fs.writeFileSync(targetPath, req.file.buffer);
-    res.json({ success: true, message: `Súbor "${targetFileName}" bol úspešne aktualizovaný.` });
-  } catch (error) { res.status(500).json({ error: "Chyba pri nahrávaní súboru: " + error.message }); }
+    
+    // Načítame Excel priamo z pamäte (buffer)
+    const workbook = xlsx.read(req.file.buffer, { type: "buffer" });
+    const rawItems = xlsx.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
+    
+    // Prevedieme do čistého JSON formátu (takého, aký používa aplikácia)
+    const cleanItems = rawItems.map(item => {
+      const clean = {};
+      for (let key in item) {
+        if (item.hasOwnProperty(key)) clean[key.trim()] = item[key];
+      }
+      return {
+        "Kód": clean["Kód"] || "",
+        "Názov *": clean["Názov *"] || clean["Názov"] || "",
+        "Merná jednotka": clean["Merná jednotka"] || "ks",
+        "Cena bez DPH *": clean["Cena bez DPH *"] || 0,
+        "DPH %": clean["DPH %"] || 0
+      };
+    });
+
+    // Prepíšeme JSON súbor novými dátami z Excelu
+    fs.writeFileSync(itemsPath, JSON.stringify(cleanItems, null, 2));
+    
+    res.json({ success: true, message: `Súbor bol úspešne naimportovaný. V systéme je teraz ${cleanItems.length} položiek.` });
+  } catch (error) { 
+    res.status(500).json({ error: "Chyba pri nahrávaní súboru: " + error.message }); 
+  }
 });
 
 // --- KLIENTI A FIRMY ---
 const clientsPath = path.join(dataDir, "clients.json");
 const companiesPath = path.join(dataDir, "companies.json");
+const itemsPath = path.join(dataDir, "items.json");
+if (!fs.existsSync(itemsPath)) fs.writeFileSync(itemsPath, "[]");
 if (!fs.existsSync(clientsPath)) fs.writeFileSync(clientsPath, "[]");
 if (!fs.existsSync(companiesPath)) fs.writeFileSync(companiesPath, "[]");
 
@@ -460,13 +554,18 @@ app.post("/api/sync/clients/preview", async (req, res) => {
       }
     }
 
-    localClients.forEach(local => {
+      localClients.forEach(local => {
         if (!local.roles) return;
         local.roles.forEach(role => {
-            if (!local.fakturujIds || !local.fakturujIds[companyId] || !local.fakturujIds[companyId][role]) {
-                const foundRemote = remoteClients.find(r => (r.ico && r.ico === local.ico) || (r.dic && r.dic === local.dic));
-                if (!foundRemote) newFromLocal.push({ id: local.id, name: local.name, role: role });
-            }
+            const foundRemote = remoteClients.find(r => {
+                const typeMatches = (role === "supplier" && r.clientType === "SUPPLIER")
+                                 || (role === "client" && r.clientType !== "SUPPLIER");
+                const identMatches = (r.ico && local.ico && String(r.ico).trim() === String(local.ico).trim())
+                                  || (r.dic && local.dic && String(r.dic).trim() === String(local.dic).trim())
+                                  || (r.companyName && local.name && r.companyName.toLowerCase() === local.name.toLowerCase());
+                return typeMatches && identMatches;
+            });
+            if (!foundRemote) newFromLocal.push({ id: local.id, name: local.name, role });
         });
     });
 
@@ -544,8 +643,315 @@ app.post("/api/sync/clients/apply", async (req, res) => {
     res.json({ success: true, message: `Zmeny boli uložené. ${pushErrors.length > 0 ? 'Chyby: ' + pushErrors.join(', ') : ''}` });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
+ 
+// --- RÝCHLA SYNCHRONIZÁCIA (bez náhľadu) ---
+app.post("/api/sync/clients", async (req, res) => {
+  try {
+    const { companyId } = req.body;
+    const apiConfig = getApiConfig(companyId);
+    if (!apiConfig) return res.status(400).json({ error: "Pre túto firmu nie je nastavené API." });
+
+    const headers = { "Authorization": `Bearer ${apiConfig.key}`, "Content-Type": "application/json" };
+    const baseUrl = apiConfig.url.replace(/\/$/, "");
+
+    let localClients = JSON.parse(fs.readFileSync(clientsPath, "utf8"));
+    
+    // OPRAVA: Vrátené na limit=100, aby API nehádzalo 400 Bad Request
+    const remoteRes = await axios.get(`${baseUrl}/clients?limit=100`, { headers });
+    const remoteClients = remoteRes.data.data || [];
+
+    let created = 0, imported = 0, errors = [];
+
+    // 1) Push all local clients that are missing in remote
+    for (const local of localClients) {
+      if (!local.roles) continue;
+      for (const role of local.roles) {
+        // Namiesto spoliehania sa na lokálne ID, overíme reálnu existenciu v remote
+        const foundRemote = remoteClients.find(r => {
+            const typeMatches = (role === "supplier" && r.clientType === "SUPPLIER")
+                             || (role === "client" && r.clientType !== "SUPPLIER");
+            const identMatches = (r.ico && local.ico && String(r.ico).trim() === String(local.ico).trim())
+                              || (r.dic && local.dic && String(r.dic).trim() === String(local.dic).trim())
+                              || (r.companyName && local.name && r.companyName.toLowerCase() === local.name.toLowerCase());
+            return typeMatches && identMatches;
+        });
+
+        if (foundRemote) {
+            // Ak existuje, len si lokálne uložíme správne ID (pre budúce použitie)
+            if (!local.fakturujIds) local.fakturujIds = {};
+            if (!local.fakturujIds[companyId]) local.fakturujIds[companyId] = {};
+            local.fakturujIds[companyId][role] = foundRemote._id;
+            continue;
+        }
+
+        const apiType = role === "supplier" ? "SUPPLIER" : "CLIENT";
+        const payload = { companyId: apiConfig.fakturujCompanyId, companyName: local.name, clientType: apiType, countryObject: { countryCode: "SK", name: "Slovensko" } };
+        if (local.ico) payload.ico = local.ico;
+        if (local.dic) payload.dic = local.dic;
+        if (local.icDph) payload.icDph = local.icDph;
+        if (local.email) payload.email = local.email;
+        if (local.address) payload.street = local.address;
+        if (local.city) payload.city = local.city;
+        if (local.zip) payload.postalCode = local.zip;
+        if (local.iban) payload.iban = local.iban.replace(/\s+/g, "");
+        if (local.swift) payload.swift = local.swift.trim().toUpperCase();
+        if (local.defaultNote) payload.note = local.defaultNote;
+        if (local.phone) {
+          const clean = local.phone.replace(/\D/g, "");
+          if (clean.length > 0) payload.phoneNumber = { prefix: clean.length > 9 ? clean.substring(0, clean.length - 9) : "421", value: clean.length > 9 ? clean.substring(clean.length - 9) : clean };
+        }
+                try {
+          let response;
+          try {
+            response = await axios.post(`${baseUrl}/clients`, payload, { headers });
+          } catch (err) {
+            if (err.response && err.response.status === 429) {
+              const waitTime = parseInt(err.response.headers['retry-after'] || "15") * 1000;
+              console.log(`Rate limit (klienti). Čakám ${waitTime}ms...`);
+              await sleep(waitTime);
+              response = await axios.post(`${baseUrl}/clients`, payload, { headers }); // Skúsime znova po čakaní
+            } else {
+              throw err;
+            }
+          }
+
+          // ULOŽENIE ID (toto ti chýbalo)
+          const newId = response.data.id || response.data._id || response.data.data?.id || response.data.data?._id;
+          if (newId) {
+            if (!local.fakturujIds) local.fakturujIds = {};
+            if (!local.fakturujIds[companyId]) local.fakturujIds[companyId] = {};
+            local.fakturujIds[companyId][role] = newId;
+            created++;
+          }
+          await sleep(800);
+        } catch (err) {
+          errors.push(`${local.name}/${role}: ${err.response?.data ? JSON.stringify(err.response.data) : err.message}`);
+        }
+      }
+    }
+
+    // 2) Import clients that exist remotely but not locally
+    for (const remote of remoteClients) {
+      const alreadyLocal = localClients.find(c =>
+        (c.fakturujIds?.[companyId] && Object.values(c.fakturujIds[companyId]).includes(remote._id)) ||
+        (remote.ico && c.ico && String(remote.ico).trim() === String(c.ico).trim()) ||
+        (remote.dic && c.dic && String(remote.dic).trim() === String(c.dic).trim()) ||
+        (remote.companyName && c.name && remote.companyName.toLowerCase() === c.name.toLowerCase())
+      );
+      if (alreadyLocal) continue;
+      const role = remote.clientType === "SUPPLIER" ? "supplier" : "client";
+      localClients.push({
+        id: Date.now().toString() + Math.floor(Math.random() * 1000),
+        roles: [role],
+        name: remote.companyName || "",
+        ico: remote.ico || "", dic: remote.dic || "", icDph: remote.icDph || "",
+        email: remote.email || "", address: remote.street || "", city: remote.city || "",
+        zip: remote.postalCode || "", iban: remote.iban || "", swift: remote.swift || "",
+        phone: remote.phoneNumber ? `+${remote.phoneNumber.prefix}${remote.phoneNumber.value}` : "",
+        fakturujIds: { [companyId]: { [role]: remote._id } }
+      });
+      imported++;
+    }
+
+    fs.writeFileSync(clientsPath, JSON.stringify(localClients, null, 2));
+    res.json({ success: true, message: `Synchronizácia hotová. Vytvorených: ${created}, importovaných: ${imported}.${errors.length ? " Chyby: " + errors.join("; ") : ""}` });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Pomocná funkcia na bezpečné stiahnutie položiek z API
+async function fetchRemoteItems(baseUrl, companyId, headers) {
+    let remoteItems = [];
+    let offset = 0, fetchMore = true;
+    while (fetchMore) {
+      const rRes = await axios.get(`${baseUrl}/warehouse-items?companyId=${companyId}&limit=100&offset=${offset}`, { headers });
+      let data = [];
+      if (rRes.data && Array.isArray(rRes.data.data)) data = rRes.data.data;
+      else if (rRes.data && Array.isArray(rRes.data)) data = rRes.data;
+      else if (rRes.data && Array.isArray(rRes.data.items)) data = rRes.data.items;
+      
+      if (data.length > 0) { remoteItems = remoteItems.concat(data); offset += 100; }
+      if (data.length < 100) fetchMore = false;
+      await sleep(500);
+    }
+    return remoteItems;
+}
+
+// 1. OBOJSMERNÁ SYNCHRONIZÁCIA
+app.post("/api/sync/items/sync", async (req, res) => {
+  try {
+    const { companyId } = req.body;
+    const apiConfig = getApiConfig(companyId);
+    if (!apiConfig) return res.status(400).json({ error: "Pre túto firmu nie je nastavené API." });
+
+    const headers = { "Authorization": `Bearer ${apiConfig.key}`, "Content-Type": "application/json" };
+    const baseUrl = apiConfig.url.replace(/\/$/, "");
+
+    let localItems = JSON.parse(fs.readFileSync(itemsPath, "utf8"));
+    const remoteItems = await fetchRemoteItems(baseUrl, apiConfig.fakturujCompanyId, headers);
+
+    let remoteMap = {};
+    remoteItems.forEach(r => { if (r.code) remoteMap[r.code] = r; });
+
+    let created = 0, updated = 0, pulled = 0, errors = [];
+
+    for (let i = 0; i < localItems.length; i++) {
+        const localItem = localItems[i];
+        const code = String(localItem["Kód"] || "").trim();
+        if (!code) continue;
+
+        const remote = remoteMap[code];
+        if (remote) {
+            if (localItem.localChanged) {
+                // LOKÁLNA ZMENA -> Odoslať do Fakturuj.si
+                let priceObj = {}, vatObj = {};
+                if (localItem["Ceny"]) {
+                    for (let curr in localItem["Ceny"]) { priceObj[curr] = localItem["Ceny"][curr].price; vatObj[curr] = localItem["Ceny"][curr].vatRate; }
+                }
+                const payloadPatch = { name: localItem["Názov *"], code: code, unit: localItem["Merná jednotka"], description: localItem["Popis"] || "", price: priceObj, vatRate: vatObj };
+                try { 
+                    await axios.patch(`${baseUrl}/warehouse-items/${remote._id || remote.id}`, payloadPatch, { headers }); 
+                    updated++;
+                    localItems[i].localChanged = false; // Reset flagu
+                } catch (e) { errors.push(`Update ${code}: ${e.message}`); }
+                await sleep(700);
+            } else {
+                // ŽIADNA LOKÁLNA ZMENA -> Stiahnuť z Fakturuj.si (prepísať lokálne)
+                let ceny = {};
+                if (remote.price) { for (let curr in remote.price) { ceny[curr] = { price: remote.price[curr], vatRate: (remote.vatRate && remote.vatRate[curr]) ? remote.vatRate[curr] : 0 }; } }
+                
+                localItems[i]["Názov *"] = remote.name || "";
+                localItems[i]["Popis"] = remote.description || "";
+                localItems[i]["Merná jednotka"] = remote.unit || "ks";
+                localItems[i]["Množstvo na sklade"] = remote.stock || 0;
+                localItems[i]["Minimálna zásoba"] = remote.minStock || 0;
+                localItems[i]["Ceny"] = ceny;
+                pulled++;
+            }
+            delete remoteMap[code]; 
+        } else {
+            // Chýba vo Fakturuj.si -> Vytvoriť
+            let priceObj = {}, vatObj = {};
+            if (localItem["Ceny"]) {
+                for (let curr in localItem["Ceny"]) { priceObj[curr] = localItem["Ceny"][curr].price; vatObj[curr] = localItem["Ceny"][curr].vatRate; }
+            }
+            const payloadPost = {
+                companyIds: [apiConfig.fakturujCompanyId], name: localItem["Názov *"], code: code, unit: localItem["Merná jednotka"],
+                description: localItem["Popis"] || "", type: "PRODUCT", stock: localItem["Množstvo na sklade"] || 0, minStock: localItem["Minimálna zásoba"] || 0,
+                price: priceObj, vatRate: vatObj
+            };
+            try { 
+                await axios.post(`${baseUrl}/warehouse-items`, payloadPost, { headers }); 
+                created++; 
+                localItems[i].localChanged = false;
+            } catch (e) { errors.push(`Create ${code}: ${e.message}`); }
+            await sleep(700);
+        }
+    }
+
+    // Čo zostalo v remoteMap, chýba lokálne -> Stiahnuť
+    for (const rCode in remoteMap) {
+        const r = remoteMap[rCode];
+        let ceny = {};
+        if (r.price) { for (let curr in r.price) { ceny[curr] = { price: r.price[curr], vatRate: (r.vatRate && r.vatRate[curr]) ? r.vatRate[curr] : 0 }; } }
+        localItems.push({
+            "_id": Date.now().toString() + Math.floor(Math.random()*1000),
+            "Kód": r.code || "", "Názov *": r.name || "", "Popis": r.description || "",
+            "Merná jednotka": r.unit || "ks", "Množstvo na sklade": r.stock || 0, "Minimálna zásoba": r.minStock || 0, "Ceny": ceny,
+            localChanged: false
+        });
+        pulled++;
+    }
+
+    fs.writeFileSync(itemsPath, JSON.stringify(localItems, null, 2));
+    let msg = `Synchronizácia hotová.\nOdoslané do Fakturuj.si: ${created + updated}\nStiahnuté z Fakturuj.si: ${pulled}.`;
+    if (errors.length > 0) msg += `\nChyby: ${errors.slice(0, 3).join(", ")}`;
+    res.json({ success: true, message: msg });
+
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// 2. STIAHNUŤ Z FAKTURUJ.SI (Prepíše lokálny JSON)
+app.post("/api/sync/items/pull", async (req, res) => {
+  try {
+    const { companyId } = req.body;
+    const apiConfig = getApiConfig(companyId);
+    if (!apiConfig) return res.status(400).json({ error: "Pre túto firmu nie je nastavené API." });
+
+    const headers = { "Authorization": `Bearer ${apiConfig.key}` };
+    const baseUrl = apiConfig.url.replace(/\/$/, "");
+    const remoteItems = await fetchRemoteItems(baseUrl, apiConfig.fakturujCompanyId, headers);
+
+    const localItems = remoteItems.map(r => {
+        let ceny = {};
+        if (r.price) { for (let curr in r.price) { ceny[curr] = { price: r.price[curr], vatRate: (r.vatRate && r.vatRate[curr]) ? r.vatRate[curr] : 0 }; } }
+        return {
+            "_id": Date.now().toString() + Math.floor(Math.random()*10000),
+            "Kód": r.code || "", "Názov *": r.name || "", "Popis": r.description || "",
+            "Merná jednotka": r.unit || "ks", "Množstvo na sklade": r.stock || 0, "Minimálna zásoba": r.minStock || 0, "Ceny": ceny,
+            localChanged: false
+        };
+    });
+
+    fs.writeFileSync(itemsPath, JSON.stringify(localItems, null, 2));
+    res.json({ success: true, message: `Úspešne stiahnutých ${localItems.length} položiek. Lokálna databáza bola prepísaná.` });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// 3. ODOSLAŤ NA FAKTURUJ.SI (Vytvorí/Aktualizuje všetko z JSONu)
+app.post("/api/sync/items/push", async (req, res) => {
+  try {
+    const { companyId } = req.body;
+    const apiConfig = getApiConfig(companyId);
+    if (!apiConfig) return res.status(400).json({ error: "Pre túto firmu nie je nastavené API." });
+
+    const headers = { "Authorization": `Bearer ${apiConfig.key}`, "Content-Type": "application/json" };
+    const baseUrl = apiConfig.url.replace(/\/$/, "");
+
+    let localItems = JSON.parse(fs.readFileSync(itemsPath, "utf8"));
+    const remoteItems = await fetchRemoteItems(baseUrl, apiConfig.fakturujCompanyId, headers);
+
+    let remoteMap = {};
+    remoteItems.forEach(r => { if (r.code) remoteMap[r.code] = r; });
+    let created = 0, updated = 0, errors = [];
+
+    for (let i = 0; i < localItems.length; i++) {
+        const localItem = localItems[i];
+        const code = String(localItem["Kód"] || "").trim();
+        if (!code) continue;
+
+        let priceObj = {}, vatObj = {};
+        if (localItem["Ceny"]) {
+            for (let curr in localItem["Ceny"]) { priceObj[curr] = localItem["Ceny"][curr].price; vatObj[curr] = localItem["Ceny"][curr].vatRate; }
+        }
+
+        const remote = remoteMap[code];
+        if (remote) {
+            const payloadPatch = { name: localItem["Názov *"], code: code, unit: localItem["Merná jednotka"], description: localItem["Popis"] || "", price: priceObj, vatRate: vatObj };
+            try { 
+                await axios.patch(`${baseUrl}/warehouse-items/${remote._id || remote.id}`, payloadPatch, { headers }); 
+                updated++; 
+                localItems[i].localChanged = false;
+            } catch (e) { errors.push(e.message); }
+        } else {
+            const payloadPost = { companyIds: [apiConfig.fakturujCompanyId], name: localItem["Názov *"], code: code, unit: localItem["Merná jednotka"], description: localItem["Popis"] || "", type: "PRODUCT", stock: localItem["Množstvo na sklade"] || 0, minStock: localItem["Minimálna zásoba"] || 0, price: priceObj, vatRate: vatObj };
+            try { 
+                await axios.post(`${baseUrl}/warehouse-items`, payloadPost, { headers }); 
+                created++; 
+                localItems[i].localChanged = false;
+            } catch (e) { errors.push(e.message); }
+        }
+        await sleep(700);
+    }
+
+    fs.writeFileSync(itemsPath, JSON.stringify(localItems, null, 2));
+    let msg = `Odoslané na Fakturuj.si. Vytvorené: ${created}, Aktualizované: ${updated}.`;
+    if (errors.length > 0) msg += `\nChyby: ${errors.slice(0, 3).join(", ")}`;
+    res.json({ success: true, message: msg });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
 
 // --- ODOSLANIE DO FAKTURUJ.SI ---
+
 app.post("/api/push-to-fakturuj/:id", async (req, res) => {
   try {
     const filePath = getFilePath(req.params.id);
@@ -599,6 +1005,9 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
 
     if (req.body.sendToCustomer) {
         try {
+            if (!process.env.SMTP_HOST) {
+                throw new Error("SMTP server nie je nakonfigurovaný v .env.");
+            }
             const pdfResponse = await axios.get(`${baseUrl}${endpoint}/${data.id}/pdf`, { headers, responseType: 'arraybuffer' });
             const pdfBuffer = Buffer.from(pdfResponse.data, 'binary');
             let xmlBuffer = null;
