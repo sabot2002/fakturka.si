@@ -991,8 +991,21 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
     if (cSet.noPeppolSend === true) payload.peppolHoldAutoSend = true;
 
     let endpoint = "/invoices";
-    if (doc.number.includes("CP")) endpoint = "/quotations";
-    else if (doc.number.includes("ZP")) endpoint = "/advance-invoices";
+    if (doc.number.includes("CP")) {
+        endpoint = "/quotations";
+    } else if (doc.number.includes("ZP")) {
+        endpoint = "/advance-invoices";
+        
+        // NOVÉ: Výpočet sumToPay pre zálohovú faktúru
+        let sumToPay = 0;
+        if (doc.summary && doc.summary.grandTotal) {
+            let val = doc.summary.grandTotal;
+            if (typeof val === "object") val = val["#text"] || 0;
+            // Vyčistíme string od "€" a medzier a prevedieme na číslo
+            sumToPay = parseFloat(String(val).replace(/[^\d.,-]/g, "").replace(",", ".")) || 0;
+        }
+        payload.sumToPay = sumToPay;
+    }
 
     const response = await axios.post(`${baseUrl}${endpoint}`, payload, { headers });
     const data = response.data;
