@@ -49,7 +49,12 @@ async function renderGlobalDrafts() {
     <span class="nav-dropdown-btn">📝 Rozpracované (${draftKeys.length}) ▼</span>
     <div class="nav-dropdown-content">${itemsHtml}</div>
   `;
-  navLinks.appendChild(container);
+  const userMenu = document.getElementById("userMenuContainer");
+  if (userMenu) {
+      navLinks.insertBefore(container, userMenu);
+  } else {
+      navLinks.appendChild(container);
+  }
 }
 
 async function renderUserMenu() {

@@ -124,6 +124,66 @@
           <div class="form-group"><label>Pätička faktúry</label><input type="text" id="invoiceFooterText" value="Faktúra slúži zároveň ako dodací list" /></div>
         </div>
 
+        <h4 style="margin-top: 20px; color: #0056b3; border-bottom: 1px solid #eee; padding-bottom: 5px;">Číslovanie dokumentov</h4>
+        <div style="background: #f8f9fa; padding: 15px; border-radius: 6px; margin-bottom: 20px;">
+            <p style="font-size: 12px; color: #555; margin-top: 0;">Použite YYYY (rok), YY (2-cif. rok), MM (mesiac), DD (deň), CCCC (poradové číslo).</p>
+            
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Cenová ponuka - Prefix</label>
+                    <input type="text" id="numPrefix_cp" placeholder="CP" />
+                </div>
+                <div class="form-group">
+                    <label>Cenová ponuka - Formát (napr. YYCCCC)</label>
+                    <input type="text" id="numFormat_cp" placeholder="YYCCCC" list="formatList" />
+                </div>
+            </div>
+            
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Zálohová faktúra - Prefix</label>
+                    <input type="text" id="numPrefix_zp" placeholder="ZP" />
+                </div>
+                <div class="form-group">
+                    <label>Zálohová faktúra - Formát</label>
+                    <input type="text" id="numFormat_zp" placeholder="YYCCCC" list="formatList" />
+                </div>
+            </div>
+            
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Faktúra - Prefix</label>
+                    <input type="text" id="numPrefix_pp" placeholder="PP" />
+                </div>
+                <div class="form-group">
+                    <label>Faktúra - Formát</label>
+                    <input type="text" id="numFormat_pp" placeholder="YYCCCC" list="formatList" />
+                </div>
+            </div>
+        </div>
+
+        <datalist id="formatList">
+            <option value="YYYYCCCC">20260001</option>
+            <option value="YYYY-CCCC">2026-0001</option>
+            <option value="CCCC/YYYY">0001/2026</option>
+            <option value="CCCC-YYYY">0001-2026</option>
+            <option value="YYYY-MM-CCCC">2026-01-001</option>
+            <option value="YYMMDDCCCC">2601310001</option>
+        </datalist>
+
+        <h4 style="margin-top: 20px; color: #0056b3; border-bottom: 1px solid #eee; padding-bottom: 5px;">SMTP (Odosielanie e-mailov)</h4>
+        <div class="form-row">
+          <div class="form-group"><label>SMTP Server (napr. smtp.gmail.com)</label><input type="text" id="smtpHost" placeholder="smtp.gmail.com" /></div>
+          <div class="form-group"><label>Port (napr. 465 alebo 587)</label><input type="number" id="smtpPort" placeholder="465" /></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label>Prihlasovacie meno (Váš e-mail)</label><input type="text" id="smtpUser" placeholder="vas@email.sk" /></div>
+          <div class="form-group"><label>Heslo (alebo App Password)</label><input type="password" id="smtpPass" placeholder="Vaše heslo" /></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group" style="flex: 2;"><label>E-mail odosielateľa (From) - zobrazí sa zákazníkovi</label><input type="text" id="smtpFrom" placeholder="fakturace@vasa-firma.sk" /></div>
+        </div>
+
         <!-- NOVÉ: Presunuté sem pre perCompany -->
         <div class="checkbox-group" style="background:#fff3cd; border-color:#ffeeba;">
           <input type="checkbox" id="testMode" />
@@ -301,6 +361,19 @@
         document.getElementById("faDueDays").value = cSet.faDueDays || 15;
         document.getElementById("constantSymbol").value = cSet.constantSymbol || "0008";
         document.getElementById("invoiceFooterText").value = cSet.invoiceFooterText || "Faktúra slúži zároveň ako dodací list";
+        // NOVÉ: Načítanie SMTP
+        document.getElementById("smtpHost").value = cSet.smtpHost || "";
+        document.getElementById("smtpPort").value = cSet.smtpPort || "465";
+        document.getElementById("smtpUser").value = cSet.smtpUser || "";
+        document.getElementById("smtpPass").value = cSet.smtpPass || "";
+        document.getElementById("smtpFrom").value = cSet.smtpFrom || "";
+        // Načítanie číslovania
+        document.getElementById("numPrefix_cp").value = cSet.numbering_cp?.prefix || "CP";
+        document.getElementById("numFormat_cp").value = cSet.numbering_cp?.format || "YYCCCC";
+        document.getElementById("numPrefix_zp").value = cSet.numbering_zp?.prefix || "ZP";
+        document.getElementById("numFormat_zp").value = cSet.numbering_zp?.format || "YYCCCC";
+        document.getElementById("numPrefix_pp").value = cSet.numbering_pp?.prefix || "PP";
+        document.getElementById("numFormat_pp").value = cSet.numbering_pp?.format || "YYCCCC";
       }
 
       document.getElementById("settingsCompanySelector").addEventListener("change", (e) => {
@@ -354,7 +427,16 @@
             constantSymbol: document.getElementById("constantSymbol").value,
             invoiceFooterText: document.getElementById("invoiceFooterText").value,
             testMode: document.getElementById("testMode").checked,
-            noPeppolSend: document.getElementById("noPeppolSend").checked
+            noPeppolSend: document.getElementById("noPeppolSend").checked, // <-- ČIARKA
+            // NOVÉ: Uloženie SMTP
+            smtpHost: document.getElementById("smtpHost").value,
+            smtpPort: document.getElementById("smtpPort").value,
+            smtpUser: document.getElementById("smtpUser").value,
+            smtpPass: document.getElementById("smtpPass").value,
+            smtpFrom: document.getElementById("smtpFrom").value, // <-- ČIARKA
+            numbering_cp: { prefix: document.getElementById("numPrefix_cp").value, format: document.getElementById("numFormat_cp").value },
+            numbering_zp: { prefix: document.getElementById("numPrefix_zp").value, format: document.getElementById("numFormat_zp").value },
+            numbering_pp: { prefix: document.getElementById("numPrefix_pp").value, format: document.getElementById("numFormat_pp").value },
           };
 
           if (!globalSettings.users) globalSettings.users = {};

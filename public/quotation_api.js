@@ -64,8 +64,8 @@ function loadSavedDocument(id, asInvoice = false) {
 
         const uniqueId = `${doc.companyId}_${doc.number}`;
         const childDocs = allDocsForCheck.filter((d) => String(d.parentDocument) === String(uniqueId));
-        const hasZpChild = childDocs.some((d) => d.number.includes("ZP"));
-        const hasPpChild = childDocs.some((d) => d.number.includes("PP") || d.number.includes("FA"));
+        const hasZpChild = childDocs.some((d) => d.docType === "ZP" || d.number.includes("ZP"));
+        const hasPpChild = childDocs.some((d) => d.docType === "PP" || d.docType === "VF" || d.number.includes("PP") || d.number.includes("FA"));
         const hasPaidChild = childDocs.some((d) => d.isPaid === true || d.isPaid === "true");
         const isPaid = doc.isPaid === true || doc.isPaid === "true";
 
@@ -91,9 +91,11 @@ function loadSavedDocument(id, asInvoice = false) {
         const statusSelectGroup = document.getElementById("cpStatusGroup");
         const statusSelect = document.getElementById("remoteStatusSelect");
 
-        if (doc.number.includes("CP")) {
+        const dType = doc.docType || "CP";
+        if (dType === "CP") {
           if (statusSelectGroup) statusSelectGroup.style.display = "block";
           if (statusSelect) statusSelect.value = doc.remoteStatus || "CREATED";
+          updateCpStatusVisuals(); // <--- TOTO PRIDAJ SEM
           
           const isApproved = (doc.remoteStatus === "APPROVED" || doc.remoteStatus === "ORDERED");
           if (isApproved && !hasZpChild && !hasPpChild && !isDocLocked) {
@@ -101,8 +103,8 @@ function loadSavedDocument(id, asInvoice = false) {
             document.getElementById("createInvoiceBtn").style.display = "inline-block";
           }
         } else {
-          if (statusSelectGroup) statusSelectGroup.style.display = "none";
-          if (doc.number.includes("ZP")) {
+        if (statusSelectGroup) statusSelectGroup.style.display = "none";
+          if (dType === "ZP") {
             if (isPaid && !hasPpChild) document.getElementById("createVfBtn").style.display = "inline-block";
           }
         }
@@ -110,7 +112,7 @@ function loadSavedDocument(id, asInvoice = false) {
         // NOVÉ: Zobrazenie zaškrtávacieho políčka "Zaplatená" pre ZP, PP a VF
         const paidGroup = document.getElementById("paidStatusGroup");
         if (paidGroup) {
-            if (doc.number.includes("ZP") || doc.number.includes("PP") || doc.number.includes("FA") || doc.number.includes("VF")) {
+                if (dType === "ZP" || dType === "PP" || dType === "VF") {
                 paidGroup.style.display = "block";
                 const isPaidCheckbox = document.getElementById("isPaidCheckbox");
                 if (isPaidCheckbox) isPaidCheckbox.checked = isPaid;
@@ -119,16 +121,25 @@ function loadSavedDocument(id, asInvoice = false) {
             }
         }
 
-        if (doc.number.includes("ZP") || doc.number.includes("PP") || doc.number.includes("FA") || doc.number.includes("VF")) {
+        if (dType === "ZP" || dType === "PP" || dType === "VF") {
           document.getElementById("downloadUblBtn").style.display = "inline-block";
         } else {
           document.getElementById("downloadUblBtn").style.display = "none";
         }
         
-        if (doc.number.includes("CP") || doc.number.includes("ZP") || doc.number.includes("PP") || doc.number.includes("FA") || doc.number.includes("VF")) {
+        if (dType === "CP" || dType === "ZP" || dType === "PP" || dType === "VF") {
           document.getElementById("pushToFakturujBtn").style.display = "inline-block";
+          
+          // NOVÉ: Ak už bol dokument odoslaný do Fakturuj.si (má remoteId), zobrazíme aj tlačidlo pre e-mail
+          if (doc.remoteId) {
+              document.getElementById("sendEmailBtn").style.display = "inline-block";
+          } else {
+              document.getElementById("sendEmailBtn").style.display = "none";
+          }
+          
         } else {
           document.getElementById("pushToFakturujBtn").style.display = "none";
+          document.getElementById("sendEmailBtn").style.display = "none";
         }
 
       } else {
@@ -540,4 +551,17 @@ async function createSettlementInvoice() {
       window.location.href = `/quotation.html?id=${result.documentNumber}`;
     }
   } catch (err) { alert("Chyba pri vytváraní vyúčtovacej faktúry."); }
+}
+async function updateRemoteStatus(newState) {
+    try {
+        const res = await fetch(`/api/documents/${currentSavedId}/state`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ state: newState })
+        });
+        const data = await res.json();
+        if (!data.success) alert("Chyba pri zmene stavu: " + data.error);
+    } catch (err) {
+        alert("Chyba pri komunikácii so serverom.");
+    }
 }

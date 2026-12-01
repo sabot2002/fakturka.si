@@ -302,7 +302,7 @@ function openModal(modalId) {
 }
 function closeModal(modalId) { document.getElementById(modalId).style.display = "none"; }
 
-function preparePrint() {
+function preparePrint(doPrint = true) {
   let docTitle = "Cenová ponuka:";
   if (docType === "PP" || docType === "VF") docTitle = "Faktúra:";
   if (docType === "ZP") docTitle = "Zálohová faktúra:";
@@ -467,7 +467,10 @@ function preparePrint() {
   document.getElementById("p-grandtotal").textContent = document.getElementById("grandTotal").textContent;
 
   const printLogo = document.getElementById("p-logo");
-  const triggerPrint = () => { setTimeout(() => window.print(), 100); };
+  const triggerPrint = () => { 
+      window.isPdfReady = true; // <-- NOVÉ: Signál pre Puppeteer
+      if (doPrint) setTimeout(() => window.print(), 100); 
+  };
   if (printLogo.src && printLogo.style.display !== "none") {
     if (printLogo.complete) triggerPrint();
     else { printLogo.onload = triggerPrint; printLogo.onerror = triggerPrint; }
@@ -485,26 +488,127 @@ async function pushToFakturuj() {
   const clientId = document.getElementById("clientSelect").value;
   const client = allClients.find(c => String(c.id) === String(clientId));
 
-  if (!client || !client.fakturujIds || !client.fakturujIds[companyId] || !client.fakturujIds[companyId].client) {
-      const goToClients = confirm("POZOR: Vybraný klient ešte nie je zosynchronizovaný s Fakturuj.si pre túto firmu.\n\nSystém zablokoval odoslanie dokumentu. Musíte najprv prejsť do sekcie 'Klienti / Dodávatelia' a spustiť synchronizáciu.\n\nChcete prejsť do sekcie Klienti teraz?");
+  const remoteIdObj = client.fakturujIds ? (client.fakturujIds[companyId] || client.fakturujIds) : null;
+  const remoteClientId = remoteIdObj ? remoteIdObj.client : null;
+
+  if (!remoteClientId) {
+      const goToClients = confirm("POZOR: Vybraný klient ešte nie je zosynchronizovaný s Fakturuj.si pre túto firmu.\n\nChcete prejsť do sekcie Klienti?");
       if (goToClients) window.location.href = "/clients.html";
       return;
   }
 
-  const sendEmail = confirm("Dokument bude vytvorený na Fakturuj.si a odoslaný na Finančnú správu (ak je to faktúra).\n\nChcete ho zároveň odoslať zákazníkovi e-mailom (PDF + XML)?");
   const btn = document.getElementById("pushToFakturujBtn");
   const originalText = btn.innerHTML;
   btn.innerHTML = "Odosielam..."; btn.disabled = true;
 
   try {
+    // Posielame bez e-mailu, len čisté dáta
     const res = await fetch(`/api/push-to-fakturuj/${currentSavedId}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sendToCustomer: sendEmail })
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sendToCustomer: false })
     });
     const data = await res.json();
-    if (data.success) alert(data.message);
-    else alert("Chyba: " + data.error);
+    if (data.success) {
+        alert("Dokument bol úspešne odoslaný do Fakturuj.si!");
+        // Zobrazíme tlačidlo pre e-mail
+        document.getElementById("sendEmailBtn").style.display = "inline-block";
+        // Obnovíme stránku, aby sa načítali nové stavy a prepísal sa dokument
+        window.location.reload();
+    } else {
+        alert("Chyba: " + data.error);
+    }
   } catch (err) { alert("Chyba pri komunikácii so serverom."); }
   finally { btn.innerHTML = originalText; btn.disabled = false; }
+}
+
+// NOVÉ: Funkcia pre otvorenie modálneho okna
+function openEmailModal() {
+    const clientId = document.getElementById("clientSelect").value;
+    const client = allClients.find(c => String(c.id) === String(clientId));
+    
+    if (!client || !client.email) {
+        alert("Klient nemá vyplnený e-mail.");
+        return;
+    }
+
+    document.getElementById("emailTo").value = client.email;
+    
+    // Predvyplnenie textu
+    document.getElementById("emailSubject").value = `Dokument ${getDisplayId(currentSavedId)}`;
+    document.getElementById("emailBody").value = `Dobrý deň,\n\nv prílohe Vám zasielame dokument ${getDisplayId(currentSavedId)}.\n\nS pozdravom,\nVertis, s.r.o.`;
+    
+    // Zobrazenie základných príloh
+    document.getElementById("emailAttachments").innerHTML = `<li>PDF (${getDisplayId(currentSavedId)}.pdf)</li><li>XML (pre Peppol)</li>`;
+    
+    // Reset custom inputu
+    document.getElementById("emailCustomAttachments").value = "";
+    
+    document.getElementById("emailModal").style.display = "block";
+}
+
+// NOVÉ: Funkcia na spracovanie vlastných príloh
+function handleCustomAttachments(input) {
+    const fileList = input.files;
+    const ul = document.getElementById("emailAttachments");
+    
+    // Najprv odstránime predchádzajúce custom prílohy (necháme len PDF a XML)
+    const items = ul.querySelectorAll('li');
+    items.forEach((li, index) => {
+        if (index >= 2) li.remove();
+    });
+
+    // Pridáme nové
+    for (let i = 0; i < fileList.length; i++) {
+        const li = document.createElement("li");
+        li.textContent = fileList[i].name;
+        li.style.color = "#0056b3"; // Zvýrazníme
+        ul.appendChild(li);
+    }
+}
+
+// NOVÉ: Funkcia pre odoslanie
+async function sendEmailFromModal() {
+    const btn = document.getElementById("sendEmailConfirmBtn");
+    btn.innerHTML = "Odosielam..."; btn.disabled = true;
+
+    const to = document.getElementById("emailTo").value;
+    const subject = document.getElementById("emailSubject").value;
+    const body = document.getElementById("emailBody").value;
+    const customFiles = document.getElementById("emailCustomAttachments").files;
+
+    // Vytvoríme FormData pre odoslanie súborov
+    const formData = new FormData();
+    formData.append("to", to);
+    formData.append("subject", subject);
+    formData.append("body", body);
+    for (let i = 0; i < customFiles.length; i++) {
+        formData.append("attachments", customFiles[i]);
+    }
+
+    try {
+        const res = await fetch(`/api/send-email/${currentSavedId}`, {
+            method: "POST",
+            body: formData
+        });
+        const data = await res.json();
+        
+        if (data.success) {
+            alert("E-mail bol úspešne odoslaný.");
+            document.getElementById("emailModal").style.display = "none";
+            
+            // Zmena stavu na SENT
+            const statusSelect = document.getElementById("remoteStatusSelect");
+            if (statusSelect && docType === "CP") {
+                statusSelect.value = "SENT";
+                await updateRemoteStatus("SENT");
+            }
+        } else {
+            alert("Chyba pri odosielaní e-mailu: " + data.error);
+        }
+    } catch (err) {
+        alert("Chyba pri komunikácii so serverom.");
+    } finally {
+        btn.innerHTML = "Odoslať e-mail"; btn.disabled = false;
+    }
 }
 function togglePaidStatus() {
     if (!currentSavedId) {
@@ -526,4 +630,21 @@ function togglePaidStatus() {
             document.getElementById("isPaidCheckbox").checked = !isChecked;
         }
     });
+}
+function updateCpStatusVisuals() {
+    const select = document.getElementById("remoteStatusSelect");
+    const warning = document.getElementById("cpStatusWarning");
+    if (!select || !warning) return;
+
+    const val = select.value;
+    // Zmena farby selectu
+    select.className = "status-select status-" + val;
+    
+    // Zobrazenie/skrytie ikony
+    if (val === "ACCEPTED" || val === "ORDERED") {
+        warning.style.display = "inline-block";
+        warning.title = "CP schválená, je možné vytvoriť faktúru.";
+    } else {
+        warning.style.display = "none";
+    }
 }

@@ -10,7 +10,7 @@ const axios = require("axios");
 const nodemailer = require("nodemailer");
 const app = express();
 const PORT = process.env.PORT || 8080;
-
+const puppeteer = require("puppeteer");
 const upload = multer({ storage: multer.memoryStorage() });
 
 app.use(express.json({ limit: "50mb" }));
@@ -344,7 +344,6 @@ app.post("/api/save-document", (req, res) => {
       if (jsonObj.document.isLocked === true || jsonObj.document.isLocked === "true") {
         return res.status(403).json({ error: "Dokument je zamknutý." });
       }
-
       if (String(jsonObj.document.companyId) !== String(data.companyId)) {
           return res.status(403).json({ error: "Dodávateľa (firmu) nie je možné zmeniť pri už uloženom dokumente." });
       }
@@ -355,33 +354,80 @@ app.post("/api/save-document", (req, res) => {
       return res.json({ success: true, documentNumber: data.documentNumber, updated: true });
     }
 
-    const yearShort = issueYear.slice(-2);
-    const companyId = data.companyId;
     let safeType = type === "FA" || type === "VF" ? "PP" : type;
-    const prefix = `${yearShort}${safeType}`;
-    let maxNum = 0;
+    const companyId = data.companyId;
+    
+    // NOVÉ: Získanie nastavení pre číslovanie
+    const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    const cSet = settings.perCompany?.[companyId] || {};
+    const typeKey = safeType.toLowerCase(); // cp, zp, pp
+    const formatConfig = cSet[`numbering_${typeKey}`] || { format: "YYCCCC", prefix: safeType };
+    
+    const prefix = formatConfig.prefix || "";
+    let format = formatConfig.format || "YYCCCC";
 
+    // Nahradenie dátumových tokenov
+    const dateObj = new Date(issueDateStr);
+    const yearFull = dateObj.getFullYear().toString();
+    const yearShort = yearFull.slice(-2);
+    const month = String(dateObj.getMonth() + 1).padStart(2, "0");
+    const day = String(dateObj.getDate()).padStart(2, "0");
+
+    let resolvedFormat = format
+        .replace(/YYYY/g, yearFull)
+        .replace(/YY/g, yearShort)
+        .replace(/MM/g, month)
+        .replace(/DD/g, day);
+
+    // Zistenie poradového čísla (CCCC)
+    const counterMatch = resolvedFormat.match(/C+/);
+    let counterPrefix = resolvedFormat;
+    let counterLength = 3;
+    let counterSuffix = "";
+
+    if (counterMatch) {
+        const counterStr = counterMatch[0];
+        counterLength = counterStr.length;
+        const idx = resolvedFormat.indexOf(counterStr);
+        counterPrefix = resolvedFormat.substring(0, idx);
+        counterSuffix = resolvedFormat.substring(idx + counterLength);
+    } else {
+        resolvedFormat += "CCC";
+    }
+
+    let maxNum = 0;
     const baseDocsDir = path.join(dataDir, "documents");
     const allDirs = [baseDocsDir, ...fs.readdirSync(baseDocsDir).filter(f => fs.statSync(path.join(baseDocsDir, f)).isDirectory()).map(f => path.join(baseDocsDir, f))];
     
+    const escapeRegExp = (string) => string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`^${escapeRegExp(prefix)}${escapeRegExp(counterPrefix)}(\\d{${counterLength}})${escapeRegExp(counterSuffix)}$`);
+
     allDirs.forEach(dir => {
         if(!fs.existsSync(dir)) return;
         fs.readdirSync(dir).filter(f => f.endsWith(".xml")).forEach(file => {
             try {
                 const jsonObj = new XMLParser().parse(fs.readFileSync(path.join(dir, file), "utf8"));
-                if (jsonObj.document && String(jsonObj.document.companyId) === String(companyId) && file.includes(prefix)) {
-                    const numMatch = jsonObj.document.number.match(new RegExp(`${prefix}(\\d+)$`));
-                    if (numMatch) { const num = parseInt(numMatch[1]); if (num > maxNum) maxNum = num; }
+                if (jsonObj.document && String(jsonObj.document.companyId) === String(companyId)) {
+                    const match = String(jsonObj.document.number).match(regex);
+                    if (match) {
+                        const num = parseInt(match[1]);
+                        if (num > maxNum) maxNum = num;
+                    }
                 }
             } catch (e) {}
         });
     });
 
-    const seqNum = (maxNum + 1).toString().padStart(3, "0");
-    const documentNumber = `${prefix}${seqNum}`;
+    const seqNum = (maxNum + 1).toString().padStart(counterLength, "0");
+    const documentNumber = `${prefix}${counterPrefix}${seqNum}${counterSuffix}`;
+    
+    // Nahradenie lomítok, aby sa nevytvárali podpriečinky v súborovom systéme
+    const safeFileName = documentNumber.replace(/\//g, "-");
+
     const xmlObj = {
       document: { 
         number: documentNumber, 
+        docType: safeType, // NOVÉ: Uložíme si skutočný typ (CP, ZP, PP) pre frontend
         type: safeType === "CP" ? "Cenová ponuka" : safeType === "ZP" ? "Zálohová faktúra" : "Faktúra", 
         date: new Date().toISOString(), 
         isLocked: false, 
@@ -390,7 +436,7 @@ app.post("/api/save-document", (req, res) => {
       }
     };
 
-    const fileName = `${companyId}_${documentNumber}.xml`;
+    const fileName = `${companyId}_${safeFileName}.xml`;
     fs.writeFileSync(path.join(docsDir, fileName), new XMLBuilder({ format: true }).build(xmlObj));
     res.json({ success: true, documentNumber: `${companyId}_${documentNumber}`, updated: false });
   } catch (error) { res.status(500).json({ error: "Nepodarilo sa uložiť dokument." }); }
@@ -410,7 +456,10 @@ app.get("/api/documents", (req, res) => {
             const doc = parser.parse(fs.readFileSync(path.join(dirPath, file), "utf8")).document;
             if (doc) {
                 documents.push({ 
-                    number: doc.number, type: doc.type, date: doc.issueDate || doc.date, 
+                    number: doc.number, 
+                    docType: doc.docType || (doc.number.includes("PP") ? "PP" : doc.number.includes("ZP") ? "ZP" : "CP"), // OPRAVA PRE SPÄTNÚ KOMPATIBILITU
+                    type: doc.type, 
+                    date: doc.issueDate || doc.date, 
                     createdAt: doc.date,
                     grandTotal: doc.summary?.grandTotal || "0.00 €", clientId: doc.clientId, companyId: doc.companyId, 
                     isLocked: doc.isLocked === true || doc.isLocked === "true", isPaid: doc.isPaid === true || doc.isPaid === "true", 
@@ -499,6 +548,37 @@ app.post("/api/documents/:id/lock", (req, res) => {
     res.json({ success: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+
+app.post("/api/documents/:id/state", async (req, res) => {
+  try {
+    const { state } = req.body;
+    const filePath = getFilePath(req.params.id);
+    if (!filePath) return res.status(404).json({ error: "Nenájdené" });
+    
+    const parser = new XMLParser(); 
+    const builder = new XMLBuilder({ format: true });
+    const jsonObj = parser.parse(fs.readFileSync(filePath, "utf8"));
+    
+    // Ak je dokument prepojený s Fakturuj.si, pošleme zmenu aj tam
+    if (jsonObj.document.remoteId && (jsonObj.document.number.includes("CP") || jsonObj.document.docType === "CP")) {
+        const apiConfig = getApiConfig(jsonObj.document.companyId);
+        if (apiConfig) {
+            const headers = { "Authorization": `Bearer ${apiConfig.key}`, "Content-Type": "application/json" };
+            const baseUrl = apiConfig.url.replace(/\/$/, "");
+            await axios.patch(`${baseUrl}/quotations/state`, { 
+                quotationId: jsonObj.document.remoteId, 
+                state: state 
+            }, { headers });
+        }
+    }
+    
+    // Uložíme nový stav lokálne
+    jsonObj.document.remoteStatus = state;
+    fs.writeFileSync(filePath, builder.build(jsonObj));
+    res.json({ success: true });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 
 app.delete("/api/documents/:id", (req, res) => {
   try {
@@ -974,7 +1054,8 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
     const localClient = localClients.find(c => String(c.id) === String(doc.clientId));
     
     if (!localClient) return res.status(400).json({ error: "Klient sa nenašiel v lokálnej databáze." });
-    const remoteClientId = localClient.fakturujIds?.[doc.companyId]?.client;
+    const remoteIdObj = localClient.fakturujIds ? (localClient.fakturujIds[doc.companyId] || localClient.fakturujIds) : null;
+    const remoteClientId = remoteIdObj ? remoteIdObj.client : null;
     if (!remoteClientId) return res.status(400).json({ error: "Tento klient nie je zosynchronizovaný s Fakturuj.si pre túto firmu. Najprv prejdite do sekcie 'Klienti / Dodávatelia' a spustite synchronizáciu." });
 
     let items = doc.items?.item || [];
@@ -990,10 +1071,12 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
     
     if (cSet.noPeppolSend === true) payload.peppolHoldAutoSend = true;
 
+    const dType = doc.docType || (doc.number.includes("PP") ? "PP" : doc.number.includes("ZP") ? "ZP" : "CP");
+
     let endpoint = "/invoices";
-    if (doc.number.includes("CP")) {
+    if (dType === "CP") {
         endpoint = "/quotations";
-    } else if (doc.number.includes("ZP")) {
+    } else if (dType === "ZP") {
         endpoint = "/advance-invoices";
         
         // NOVÉ: Výpočet sumToPay pre zálohovú faktúru
@@ -1016,31 +1099,72 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
     doc.remoteNumber = data.number;
     fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build({ document: doc }));
 
-    if (req.body.sendToCustomer) {
+        if (req.body.sendToCustomer) {
         try {
-            if (!process.env.SMTP_HOST) {
-                throw new Error("SMTP server nie je nakonfigurovaný v .env.");
+            // Zoberieme SMTP z nastavení danej firmy
+            const smtpHost = cSet.smtpHost;
+            const smtpPort = cSet.smtpPort || 465;
+            const smtpUser = cSet.smtpUser;
+            const smtpPass = cSet.smtpPass;
+            const smtpFrom = cSet.smtpFrom || smtpUser;
+
+            if (!smtpHost || !smtpUser || !smtpPass) {
+                throw new Error("SMTP server nie je nakonfigurovaný v Nastaveniach pre túto firmu.");
             }
-            const pdfResponse = await axios.get(`${baseUrl}${endpoint}/${data.id}/pdf`, { headers, responseType: 'arraybuffer' });
-            const pdfBuffer = Buffer.from(pdfResponse.data, 'binary');
+
+            let pdfBuffer;
+            try {
+                // Vygenerujeme PDF z nášho systému pomocou headless prehliadača
+                const browser = await puppeteer.launch({ headless: "new" });
+                const page = await browser.newPage();
+                
+                // Prenesieme prihlasovaciu session do Puppeteeru, aby videl dokument
+                if (req.headers.cookie) {
+                    const cookies = req.headers.cookie.split(';').map(c => {
+                        const [name, ...rest] = c.trim().split('=');
+                        return { name, value: rest.join('='), domain: 'localhost', path: '/' };
+                    });
+                    await page.setCookie(...cookies);
+                }
+
+                const pdfUrl = `http://localhost:${PORT}/quotation.html?id=${req.params.id}&generate_pdf=true`;
+                await page.goto(pdfUrl, { waitUntil: 'networkidle0' });
+                
+                // NOVÉ: Zapneme tlačový režim a donútime stránku vygenerovať HTML
+                await page.emulateMediaType('print');
+                await page.evaluate(() => { if (typeof preparePrint === 'function') preparePrint(false); });
+                
+                // Čakáme na signál z prehliadača, že všetko je pripravené (max 15 sekúnd)
+                await page.waitForFunction('window.isPdfReady === true', { timeout: 15000 });
+                
+                pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '15mm', bottom: '15mm', left: '15mm', right: '15mm' } });
+                await browser.close();
+            } catch (pdfErr) {
+                console.error("Chyba pri generovaní nášho PDF, sťahujem z Fakturuj.si:", pdfErr);
+                // Fallback na pôvodné PDF z Fakturuj.si, ak by Puppeteer zlyhal
+                const pdfResponse = await axios.get(`${baseUrl}${endpoint}/${data.id}/pdf`, { headers, responseType: 'arraybuffer' });
+                pdfBuffer = Buffer.from(pdfResponse.data, 'binary');
+            }
             let xmlBuffer = null;
             try {
                 const xmlResponse = await axios.get(`${baseUrl}${endpoint}/${data.id}/ubl`, { headers });
                 xmlBuffer = Buffer.from(xmlResponse.data, 'utf8');
-            } catch(e) { }
+            } catch(e) { /* UBL nemusí byť dostupné pre všetky typy dokladov */ }
 
             const transporter = nodemailer.createTransport({
-                host: process.env.SMTP_HOST, port: process.env.SMTP_PORT,
-                secure: process.env.SMTP_PORT == 465,
-                auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+                host: smtpHost, 
+                port: parseInt(smtpPort),
+                secure: parseInt(smtpPort) === 465, // true pre 465, false pre 587 a iné
+                auth: { user: smtpUser, pass: smtpPass }
             });
 
             const clientEmail = localClient.email;
             if (!clientEmail) throw new Error("Klient nemá vyplnený e-mail.");
 
             const mailOptions = {
-                from: `"${doc.companySnapshot?.name || 'Fakturka'}" <${process.env.SMTP_USER}>`,
-                to: clientEmail, subject: `Dokument ${data.number} - ${doc.companySnapshot?.name}`,
+                from: `"${doc.companySnapshot?.name || 'Fakturka'}" <${smtpFrom}>`,
+                to: clientEmail, 
+                subject: `Dokument ${data.number} - ${doc.companySnapshot?.name}`,
                 text: `Dobrý deň,\n\nv prílohe Vám zasielame dokument ${data.number}.\n\nS pozdravom,\n${doc.companySnapshot?.name}`,
                 attachments: [{ filename: `${data.number}.pdf`, content: pdfBuffer }]
             };
@@ -1048,7 +1172,9 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
 
             await transporter.sendMail(mailOptions);
             msg += `\n\nDokument bol úspešne odoslaný zákazníkovi na e-mail (${clientEmail}).`;
-        } catch (sendErr) { msg += `\n\n(Nepodarilo sa odoslať e-mail: ${sendErr.message})`; }
+        } catch (sendErr) { 
+            msg += `\n\n(Nepodarilo sa odoslať e-mail: ${sendErr.message})`; 
+        }
     }
 
     res.json({ success: true, message: msg });
@@ -1056,6 +1182,98 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
   } catch (err) {
     const errMsg = err.response?.data ? JSON.stringify(err.response.data) : err.message;
     res.status(500).json({ error: `Chyba z Fakturuj.si: ${errMsg}` });
+  }
+});
+
+app.post("/api/send-email/:id", upload.array('attachments'), async (req, res) => {
+  try {
+    const filePath = getFilePath(req.params.id);
+    if (!filePath) return res.status(404).json({ error: "Dokument sa nenašiel." });
+    
+    const doc = new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document;
+    const apiConfig = getApiConfig(doc.companyId);
+    const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    const cSet = settings.perCompany?.[doc.companyId] || {};
+
+    const smtpHost = cSet.smtpHost;
+    const smtpPort = cSet.smtpPort || 465;
+    const smtpUser = cSet.smtpUser;
+    const smtpPass = cSet.smtpPass;
+    const smtpFrom = cSet.smtpFrom || smtpUser;
+
+    if (!smtpHost || !smtpUser || !smtpPass) {
+        return res.status(400).json({ error: "SMTP server nie je nakonfigurovaný v Nastaveniach." });
+    }
+
+    const transporter = nodemailer.createTransport({
+        host: smtpHost, port: parseInt(smtpPort), secure: parseInt(smtpPort) === 465,
+        auth: { user: smtpUser, pass: smtpPass }
+    });
+
+    // 1. Vygenerujeme naše PDF
+    let pdfBuffer;
+    try {
+        const browser = await puppeteer.launch({ headless: "new" });
+        const page = await browser.newPage();
+        if (req.headers.cookie) {
+            const cookies = req.headers.cookie.split(';').map(c => {
+                const [name, ...rest] = c.trim().split('=');
+                return { name, value: rest.join('='), domain: 'localhost', path: '/' };
+            });
+            await page.setCookie(...cookies);
+        }
+        const pdfUrl = `http://localhost:${PORT}/quotation.html?id=${req.params.id}&generate_pdf=true`;
+        await page.goto(pdfUrl, { waitUntil: 'networkidle0' });
+        await page.emulateMediaType('print');
+        await page.evaluate(() => { if (typeof preparePrint === 'function') preparePrint(false); });
+        await page.waitForFunction('window.isPdfReady === true', { timeout: 15000 });
+        pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '15mm', bottom: '15mm', left: '15mm', right: '15mm' } });
+        await browser.close();
+    } catch (pdfErr) {
+        console.error("Chyba pri generovaní PDF:", pdfErr);
+        return res.status(500).json({ error: "Nepodarilo sa vygenerovať PDF." });
+    }
+
+    // 2. Pripravíme prílohy
+    const attachments = [{ filename: `${doc.number}.pdf`, content: pdfBuffer }];
+
+    // Skúsime stiahnuť XML z Fakturuj.si, ak máme remoteId
+    if (apiConfig && doc.remoteId) {
+        let endpoint = "/invoices";
+        if (doc.number.includes("CP")) endpoint = "/quotations";
+        else if (doc.number.includes("ZP")) endpoint = "/advance-invoices";
+        
+        try {
+            const xmlResponse = await axios.get(`${apiConfig.url.replace(/\/$/, "")}${endpoint}/${doc.remoteId}/ubl`, { 
+                headers: { "Authorization": `Bearer ${apiConfig.key}` } 
+            });
+            attachments.push({ filename: `${doc.number}.xml`, content: Buffer.from(xmlResponse.data, 'utf8') });
+        } catch(e) { /* Ak UBL nie je dostupné, preskočíme */ }
+    }
+
+    // Pridáme vlastné prílohy od používateľa
+    if (req.files) {
+        req.files.forEach(f => attachments.push({ filename: f.originalname, content: f.buffer }));
+    }
+
+    // 3. Odošleme e-mail
+    const mailOptions = {
+        from: `"${doc.companySnapshot?.name || 'Fakturka'}" <${smtpFrom}>`,
+        to: req.body.to,
+        subject: req.body.subject,
+        text: req.body.body,
+        attachments: attachments
+    };
+
+    await transporter.sendMail(mailOptions);
+    
+    // Zapíšeme do XML, že sme odoslali email
+    doc.emailSentAt = new Date().toISOString();
+    fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build({ document: doc }));
+
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

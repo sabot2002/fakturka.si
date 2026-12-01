@@ -118,14 +118,16 @@ function loadSklad(companyId = null) {
 }
 
 function initEditor(idParam, draftParam, fromParam, defaultCompanyId, fromZpParam, typeParam) {
-  if (idParam) {
+    if (idParam) {
     currentSavedId = idParam;
     const displayId = getDisplayId(idParam);
-    if (displayId.includes("PP")) docType = "PP";
-    else if (displayId.includes("ZP")) docType = "ZP";
-    else docType = "CP";
     document.getElementById("pageTitle").innerHTML = `Editor: ${displayId} <span id="autosaveMsg" class="autosave-badge">Uložené</span>`;
-    loadSavedDocument(currentSavedId);
+    loadSavedDocument(currentSavedId).then(() => {
+        // Ak stránku otvára Puppeteer na generovanie PDF, pripravíme ju na tlač (bez otvorenia dialógu)
+        if (new URLSearchParams(window.location.search).get("generate_pdf") === "true") {
+            setTimeout(() => preparePrint(false), 500);
+        }
+    });
   } else if (fromZpParam) {
     docType = "VF"; parentZpDocument = fromZpParam;
     const displayZp = getDisplayId(fromZpParam);

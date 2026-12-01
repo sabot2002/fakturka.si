@@ -20,6 +20,16 @@
       .btn-info { background-color: #17a2b8; color: white; }
       .btn-success { background: #28a745; color: white; }
       
+      /* Farby pre stavy v tabuľke */
+      .status-select { font-weight: bold; }
+      .status-CREATED { color: #333; }
+      .status-SENT { color: #0056b3; }
+      .status-ACCEPTED { color: #e0a800; } /* Žltá pre Schválená */
+      .status-REJECTED { color: #dc3545; }
+      .status-ORDERED { color: #fd7e14; } /* Oranžová pre Objednaná */
+      .status-PARTIALLY_INVOICED { color: #6c757d; }
+      .status-CONVERTED_TO_INVOICE { color: #28a745; } /* Zelená pre Vyfakturovaná */
+
       .tabs { display: flex; gap: 10px; margin-bottom: 15px; border-bottom: 2px solid #ddd; padding-bottom: 10px; }
       .tab-btn { background: none; border: none; font-size: 16px; font-weight: bold; color: #666; cursor: pointer; padding: 10px; }
       .tab-btn.active { color: #0056b3; border-bottom: 3px solid #0056b3; }
@@ -40,9 +50,36 @@
       .btn-small { padding: 5px 10px; font-size: 12px; }
       .badge { padding: 4px 8px; border-radius: 12px; font-size: 11px; font-weight: bold; background: #e9ecef; color: #495057; white-space: nowrap; }
       .lock-checkbox { width: 20px; height: 20px; cursor: pointer; }
-      .action-cell { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 280px; }
+      .action-cell { display: flex; gap: 6px; flex-wrap: nowrap; align-items: center; min-width: 280px; }
       .year-select-box { display: flex; align-items: center; gap: 10px; margin-left: 20px; }
       .year-select-box span { font-weight: bold; font-size: 16px; }
+      /* Preškrtnutie neschválenej ponuky */
+      .rejected-row td {
+          text-decoration: line-through;
+          color: #999 !important;
+          opacity: 0.7;
+      }
+      
+      /* Blikajúca ikona upozornenia */
+      .blink-warning {
+          color: #dc3545;
+          font-size: 18px;
+          margin-left: 5px;
+          animation: blinker 1s linear infinite;
+      }
+      @keyframes blinker {
+          50% { opacity: 0; }
+      }
+      
+      /* Malý dropdown pre stav v tabuľke */
+      .status-select {
+          padding: 4px;
+          border-radius: 4px;
+          border: 1px solid #ccc;
+          font-size: 12px;
+          background: white;
+          cursor: pointer;
+      }
     </style>
   </head>
   <body>
@@ -95,9 +132,9 @@
             <th style="width: 120px">Vytvoril</th>
             <th style="width: 150px">Moja firma</th>
             <th style="width: 150px">Zákazník</th>
-            <th style="width: 90px">Typ</th>
+            <th style="width: 120px">Stav</th>
             <th style="width: 100px">Dátum</th>
-            <th style="width: 90px; text-align: center;">Čas</th> <!-- Zúžené a vycentrované -->
+            <th style="width: 90px; text-align: center;">Čas</th>
             <th style="width: 90px">Suma</th>
             <th style="width: 60px; text-align: center">Zamknuté 🔒</th>
             <th style="width: 60px; text-align: center">Zaplatené 💰</th>
@@ -222,18 +259,13 @@
         const colorZP = appSettings.docColorZP || "#0056b3";
         const colorPP = appSettings.docColorPP || "#dc3545";
 
+        const dType = doc.docType || "CP";
         let docColor = "#333";
-        if (doc.number.includes("CP")) docColor = colorCP;
-        else if (doc.number.includes("ZP")) docColor = colorZP;
-        else if (doc.number.includes("PP") || doc.number.includes("FA")) docColor = colorPP;
-
-        let typeLabel = "Cenová ponuka";
-        if (doc.number.includes("FA") || doc.number.includes("PP")) typeLabel = "Faktúra";
-        if (doc.number.includes("ZP")) typeLabel = "Zálohová faktúra";
-        if (doc.number.includes("VF")) typeLabel = "Vyúčtovacia faktúra";
+        if (dType === "CP") docColor = colorCP;
+        else if (dType === "ZP") docColor = colorZP;
+        else if (dType === "PP" || dType === "VF") docColor = colorPP;
 
         const dateStr = doc.date ? new Date(doc.date).toLocaleDateString("sk-SK") : "-";
-        // Formátovanie času so sekundami
         const timeStr = doc.createdAt ? new Date(doc.createdAt).toLocaleTimeString("sk-SK", {hour: '2-digit', minute:'2-digit', second:'2-digit'}) : "-";
         
         const isLocked = doc.isLocked === true || doc.isLocked === "true";
@@ -241,33 +273,69 @@
         const isActuallyLocked = isLocked || isPaid;
 
         const childDocs = allDocs.filter((d) => String(d.parentDocument) === String(uniqueId));
-        const hasZpChild = childDocs.some((d) => d.number.includes("ZP"));
-        const hasPpChild = childDocs.some((d) => d.number.includes("PP") || d.number.includes("FA"));
+        const hasZpChild = childDocs.some((d) => (d.docType || "CP") === "ZP");
+        const hasPpChild = childDocs.some((d) => (d.docType || "CP") === "PP" || (d.docType || "CP") === "VF");
 
         const isAdminMode = (currentUser && currentUser.isAdmin) || sessionStorage.getItem("adminPwd");
-        const isZpWithPp = doc.number.includes("ZP") && hasPpChild;
+        const isZpWithPp = dType === "ZP" && hasPpChild;
         const canEditLock = isAdminMode && !isZpWithPp;
 
         let lockDisabled = isActuallyLocked && !canEditLock ? "disabled" : "";
         let paidDisabled = isPaid && !canEditLock ? "disabled" : "";
 
         let paidCheckbox = "";
-        if (doc.number.includes("ZP") || doc.number.includes("PP") || doc.number.includes("FA")) {
+        if (dType === "ZP" || dType === "PP" || dType === "VF") {
           paidCheckbox = `<input type="checkbox" class="lock-checkbox" ${isPaid ? "checked" : ""} ${paidDisabled} onchange="togglePaid('${uniqueId}', this.checked)">`;
         } else {
           paidCheckbox = `<span style="color:#ccc;">-</span>`;
         }
 
-        let actionBtns = `<a href="/quotation.html?id=${uniqueId}" class="btn btn-primary btn-small">Otvoriť</a>`;
-        const canDelete = (!isLocked && !isPaid);
+        const rStatus = doc.remoteStatus || "CREATED";
+        const needsInvoice = dType === "CP" && (rStatus === "ACCEPTED" || rStatus === "ORDERED") && !hasZpChild && !hasPpChild;
 
+        // NOVÉ: Generovanie stavu (CP vs. Faktúry)
+        let statusHtml = "-";
+        if (dType === "CP") {
+            const statusNames = {
+                "CREATED": "Vytvorená", "SENT": "Odoslaná", "ACCEPTED": "Schválená",
+                "REJECTED": "Neschválená", "ORDERED": "Objednaná",
+                "PARTIALLY_INVOICED": "Čiastočne vyfakturovaná", "CONVERTED_TO_INVOICE": "Vyfakturovaná"
+            };
+            
+            // Ak má CP dcérske dokumenty, môže ju meniť len admin
+            const isLockedByChildren = hasZpChild || hasPpChild;
+            const canEditStatus = !isLockedByChildren || isAdminMode;
+
+            let optionsHtml = Object.keys(statusNames).map(k => {
+                const isSystemState = (k === "PARTIALLY_INVOICED" || k === "CONVERTED_TO_INVOICE");
+                const disabledAttr = (isSystemState || !canEditStatus) ? "disabled" : "";
+                return `<option value="${k}" ${rStatus === k ? 'selected' : ''} ${disabledAttr}>${statusNames[k]}</option>`;
+            }).join("");
+            
+            statusHtml = `<select class="status-select status-${rStatus}" ${!canEditStatus ? 'disabled' : ''} onchange="changeStatus('${uniqueId}', this.value)">${optionsHtml}</select>`;
+            
+            if (needsInvoice) {
+                statusHtml += ` <span class="blink-warning" title="CP schválená, je možné vytvoriť faktúru." style="font-size: 20px; cursor: help; vertical-align: middle;">⚠️</span>`;
+            }
+        } else if (dType === "ZP" || dType === "PP" || dType === "VF") {
+            // Pre faktúry zobrazujeme stav Zaplatená / Nezaplatená
+            if (isPaid) {
+                statusHtml = `<span class="badge" style="background:#28a745; color:white; padding: 5px 10px; font-size: 13px;">✓ Zaplatená</span>`;
+            } else {
+                statusHtml = `<span class="badge" style="background:#e9ecef; color:#495057; padding: 5px 10px; font-size: 13px;">Nezaplatená</span>`;
+            }
+        }
+
+        let actionBtns = `<a href="/quotation.html?id=${uniqueId}" class="btn btn-primary btn-small">Otvoriť</a>`;
+        
+        const canDelete = (!isLocked && !isPaid);
         if (canDelete) {
           actionBtns += ` <button class="btn btn-danger btn-small" onclick="deleteDoc('${uniqueId}', '${doc.createdBy}', ${isPaid})">Vymazať</button>`;
         } else if (isPaid) {
           actionBtns += ` <span class="badge" style="background:#cce5ff; color:#004085; margin-left:5px;">🔒 Zaplatené</span>`;
         }
 
-        if (doc.number.includes("CP")) {
+        if (dType === "CP") {
           if (!hasZpChild && !hasPpChild) {
             actionBtns += ` <a href="/quotation.html?from=${uniqueId}" class="btn btn-success btn-small" style="background: #28a745;">Vytvoriť faktúru</a>`;
           } else if (hasZpChild) {
@@ -277,7 +345,7 @@
           }
         }
 
-        if (doc.number.includes("ZP") && isPaid) {
+        if (dType === "ZP" && isPaid) {
           if (!hasPpChild) {
             actionBtns += ` <a href="/quotation.html?from_zp=${uniqueId}" class="btn btn-warning btn-small">Vyúčtovacia faktúra</a>`;
           } else {
@@ -290,7 +358,10 @@
           actionBtns += ` <a href="/quotation.html?id=${doc.parentDocument}" class="btn btn-secondary btn-small" style="background:#17a2b8; border-color:#17a2b8; margin-left:5px;" title="Zobraziť pôvodný doklad">Pôvod: ${displayParent}</a>`;
         }
 
-        const rowClass = isGroupedMode ? "chain-group-row" : "";
+        let rowClass = isGroupedMode ? "chain-group-row" : "";
+        if (dType === "CP" && rStatus === "REJECTED") {
+            rowClass += " rejected-row"; 
+        }
 
         return `
           <tr class="${rowClass}">
@@ -298,7 +369,7 @@
             <td class="nowrap">${doc.createdBy || "-"}</td>
             <td class="nowrap">${companyName}</td>
             <td class="nowrap">${clientName}</td>
-            <td><span class="badge">${typeLabel}</span></td>
+            <td class="nowrap">${statusHtml}</td>
             <td class="nowrap">${dateStr}</td>
             <td class="nowrap" style="color:#666; font-size:12px; text-align:center;">${timeStr}</td>
             <td class="nowrap" style="font-weight: bold;">${doc.grandTotal}</td>
@@ -315,11 +386,12 @@
         const selectedCompanyId = document.getElementById("globalCompanySelect").value;
         const isGrouped = document.getElementById("groupChainsToggle").checked;
 
-        const filteredDocs = allDocs.filter((doc) => {
+          const filteredDocs = allDocs.filter((doc) => {
+          const dType = doc.docType || "CP";
           if (selectedCompanyId && String(doc.companyId) !== String(selectedCompanyId)) return false;
           if (activeFilter === "all") return true;
-          if (activeFilter === "PP") return doc.number.includes("PP") || doc.number.includes("FA") || doc.number.includes("VF");
-          return doc.number.includes(activeFilter);
+          if (activeFilter === "PP") return dType === "PP" || dType === "VF";
+          return dType === activeFilter;
         });
 
         if (filteredDocs.length === 0) {
@@ -342,8 +414,8 @@
 
           sortedGroups.forEach((group, index) => {
             group.docs.sort((a, b) => {
-              const getWeight = (num) => { if (num.includes("CP")) return 1; if (num.includes("ZP")) return 2; return 3; };
-              return getWeight(a.number) - getWeight(b.number);
+              const getWeight = (dType) => { if (dType === "CP") return 1; if (dType === "ZP") return 2; return 3; };
+              return getWeight(a.docType || "CP") - getWeight(b.docType || "CP");
             });
             group.docs.forEach((doc) => { tbody.innerHTML += generateRowHtml(doc, true); });
             if (index < sortedGroups.length - 1) tbody.innerHTML += `<tr class="chain-separator"><td colspan="11"></td></tr>`;
@@ -376,6 +448,23 @@
             .then((res) => res.json()).then((data) => { if (data.success) loadDocuments(); else alert(data.error); })
             .catch(() => alert("Chyba pri komunikácii so serverom."));
         }
+      }
+      async function changeStatus(id, newStatus) {
+          try {
+              const res = await fetch(`/api/documents/${id}/state`, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ state: newStatus })
+              });
+              const data = await res.json();
+              if (data.success) {
+                  loadDocuments(); // Znovu načíta tabuľku
+              } else {
+                  alert("Chyba: " + data.error);
+              }
+          } catch (err) {
+              alert("Chyba komunikácie.");
+          }
       }
     </script>
   </body>
