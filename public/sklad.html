@@ -10,7 +10,7 @@
       .header { display: flex; justify-content: space-between; align-items: center; margin-top: 15px; }
       
       .layout { display: flex; gap: 20px; height: calc(100vh - 180px); }
-      .sidebar { flex: 0 0 380px; background: white; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); display: flex; flex-direction: column; overflow: hidden; }
+      .sidebar { flex: 0 0 33%; min-width: 300px; background: white; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); display: flex; flex-direction: column; overflow: hidden; }
       .main-content { flex: 1; background: white; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); padding: 30px; overflow-y: auto; }
       
       .search-box { padding: 15px; border-bottom: 1px solid #eee; display: flex; flex-direction: column; gap: 10px; }
@@ -20,8 +20,16 @@
       .sort-controls button { padding: 8px 12px; border: 1px solid #ccc; background: #fff; border-radius: 4px; cursor: pointer; font-weight: bold; }
       
       .items-list { flex: 1; overflow-y: auto; }
-      .item-row { padding: 15px; border-bottom: 1px solid #eee; cursor: pointer; transition: background 0.2s; }
-      .item-row:hover, .item-row.active { background: #eef2f5; border-left: 4px solid #0056b3; }
+      
+      /* Nové rozloženie riadku položky */
+      .item-row { padding: 10px 15px; border-bottom: 1px solid #eee; cursor: pointer; transition: background 0.2s; display: flex; align-items: center; font-size: 13px; }
+      /*.item-row:hover, .item-row.active { border-left: 4px solid #0056b3; filter: brightness(0.95); }*/
+      .item-row:hover, .item-row.active { background-color: #d1e7dd !important; /* Zelenkasté zvýraznenie */border-left: 4px solid #0f5132; font-weight: bold;}
+      .item-col-code { flex: 0 0 50px; font-weight: bold; color: #555; }
+      .item-col-name { flex: 1; font-weight: bold; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .item-col-price { flex: 0 0 70px; text-align: right; color: #0056b3; font-weight: bold; }
+      .item-col-vat { flex: 0 0 50px; text-align: right; color: #666; } 
+
       .item-name { font-weight: bold; color: #333; margin-bottom: 5px; }
       .item-code { font-size: 12px; color: #666; }
       
@@ -126,12 +134,16 @@
               <input type="text" id="itemUnit" value="ks" required />
             </div>
             <div class="form-group">
-              <label>Množstvo na sklade (nepovinné)</label>
+              <label>Množstvo na sklade</label>
               <input type="number" id="itemStock" value="0" />
             </div>
             <div class="form-group">
-              <label>Minimálna zásoba (nepovinné)</label>
+              <label>Minimálna zásoba</label>
               <input type="number" id="itemMinStock" value="0" />
+            </div>
+            <div class="form-group">
+              <label>Farba pozadia</label>
+              <input type="color" id="itemBgColor" value="#ffffff" style="height: 43px; padding: 5px; cursor: pointer;" />
             </div>
           </div>
 
@@ -250,6 +262,10 @@
             (i["Kód"] || "").toLowerCase().includes(query)
         );
 
+      
+
+
+
         // NOVÉ: Triedenie
         const sortBy = document.getElementById("sortSelect").value;
         
@@ -294,16 +310,21 @@
         filtered.forEach(item => {
           const div = document.createElement("div");
           div.className = "item-row";
+          
+          // Aplikácia farby pozadia
+          if (item["Farba"]) div.style.backgroundColor = item["Farba"];
+
           if (document.getElementById("itemId").value === item._id) div.classList.add("active");
           div.onclick = () => { if (checkDirty()) editItem(item); };
           
-          let priceEur = 0;
-          if (item.Ceny && item.Ceny["EUR"]) priceEur = item.Ceny["EUR"].price;
-          else priceEur = item["Cena bez DPH *"] || 0;
+          let priceEur = (item.Ceny && item.Ceny["EUR"]) ? item.Ceny["EUR"].price : 0;
+          let vatEur = (item.Ceny && item.Ceny["EUR"]) ? item.Ceny["EUR"].vatRate : 0;
 
           div.innerHTML = `
-            <div class="item-name">${item["Názov *"]}</div>
-            <div class="item-code">Kód: ${item["Kód"] || "-"} | Cena: ${priceEur} €</div>
+            <div class="item-col-code">${item["Kód"] || "-"}</div>
+            <div class="item-col-name">${item["Názov *"]}</div>
+            <div class="item-col-price">${priceEur.toFixed(2)} €</div>
+            <div class="item-col-vat">${vatEur}%</div>
           `;
           list.appendChild(div);
         });
@@ -317,8 +338,8 @@
         document.getElementById("itemUnit").value = item["Merná jednotka"] || "ks";
         document.getElementById("itemStock").value = item["Množstvo na sklade"] || 0;
         document.getElementById("itemMinStock").value = item["Minimálna zásoba"] || 0;
-
         document.getElementById("pricesContainer").innerHTML = "";
+        document.getElementById("itemBgColor").value = item["Farba"] || "#ffffff";
         if (item.Ceny && Object.keys(item.Ceny).length > 0) {
             for (let curr in item.Ceny) {
                 addPriceRow(curr, item.Ceny[curr].price, item.Ceny[curr].vatRate);
@@ -450,6 +471,7 @@
           "Merná jednotka": document.getElementById("itemUnit").value || "ks",
           "Množstvo na sklade": parseInt(document.getElementById("itemStock").value) || 0,
           "Minimálna zásoba": parseInt(document.getElementById("itemMinStock").value) || 0,
+          "Farba": document.getElementById("itemBgColor").value, // <-- NOVÉ
           "Ceny": pricesObj
         };
 

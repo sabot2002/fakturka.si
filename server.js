@@ -1,4 +1,29 @@
 require("dotenv").config();
+const crypto = require("crypto");
+const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || "tajny_kluc_pre_sifrovanie_hesiel_123";
+const IV_LENGTH = 16;
+
+function encryptText(text) {
+    if (!text || text === "********") return text;
+    let iv = crypto.randomBytes(IV_LENGTH);
+    let cipher = crypto.createCipheriv("aes-256-cbc", Buffer.from(ENCRYPTION_KEY.padEnd(32).slice(0, 32)), iv);
+    let encrypted = cipher.update(text);
+    encrypted = Buffer.concat([encrypted, cipher.final()]);
+    return iv.toString("hex") + ":" + encrypted.toString("hex");
+}
+
+function decryptText(text) {
+    if (!text || !text.includes(":")) return text;
+    try {
+        let textParts = text.split(":");
+        let iv = Buffer.from(textParts.shift(), "hex");
+        let encryptedText = Buffer.from(textParts.join(":"), "hex");
+        let decipher = crypto.createDecipheriv("aes-256-cbc", Buffer.from(ENCRYPTION_KEY.padEnd(32).slice(0, 32)), iv);
+        let decrypted = decipher.update(encryptedText);
+        decrypted = Buffer.concat([decrypted, decipher.final()]);
+        return decrypted.toString();
+    } catch (e) { return text; }
+}
 const express = require("express");
 const session = require("express-session");
 const path = require("path");
@@ -124,7 +149,19 @@ app.get("/api/system/users", (req, res) => {
   res.json(keys.map(k => k.replace("_PASSWORD", "")));
 });
 
-app.get("/api/settings", (req, res) => res.json(JSON.parse(fs.readFileSync(settingsPath, "utf8"))));
+app.get("/api/settings", (req, res) => {
+  try {
+    const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    if (settings.perCompany) {
+        for (let compId in settings.perCompany) {
+            if (settings.perCompany[compId].smtpPass && settings.perCompany[compId].smtpPass !== "********") {
+                settings.perCompany[compId].smtpPass = "********"; // Z bezpečnostných dôvodov posielame len hviezdičky
+            }
+        }
+    }
+    res.json(settings);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.post("/api/settings", (req, res) => {
   try {
     const newSettings = req.body;
@@ -134,6 +171,19 @@ app.post("/api/settings", (req, res) => {
     
     // OPRAVA: noPeppolSend a testMode sú teraz perCompany, netreba globálnu kontrolu
     delete newSettings.adminPassword;
+    // Zašifrujeme SMTP heslo, ak bolo zmenené
+    if (newSettings.perCompany) {
+        for (let compId in newSettings.perCompany) {
+            const cSet = newSettings.perCompany[compId];
+            if (cSet.smtpPass && cSet.smtpPass !== "********") {
+                cSet.smtpPass = encryptText(cSet.smtpPass);
+            } else if (cSet.smtpPass === "********") {
+                // Ak prišli hviezdičky, znamená to, že heslo nechceme zmeniť, vytiahneme staré zo súboru
+                const oldSettings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+                cSet.smtpPass = oldSettings.perCompany?.[compId]?.smtpPass || "";
+            }
+        }
+    }
     fs.writeFileSync(settingsPath, JSON.stringify(newSettings, null, 2));
     res.json({ success: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -1210,45 +1260,52 @@ app.post("/api/send-email/:id", upload.array('attachments'), async (req, res) =>
         auth: { user: smtpUser, pass: smtpPass }
     });
 
-    // 1. Vygenerujeme naše PDF
+    // 1. Vygenerujeme naše PDF, len ak je zaškrtnuté
     let pdfBuffer;
-    try {
-        const browser = await puppeteer.launch({ headless: "new" });
-        const page = await browser.newPage();
-        if (req.headers.cookie) {
-            const cookies = req.headers.cookie.split(';').map(c => {
-                const [name, ...rest] = c.trim().split('=');
-                return { name, value: rest.join('='), domain: 'localhost', path: '/' };
-            });
-            await page.setCookie(...cookies);
+    if (req.body.includePdf === 'true') {
+        try {
+            const browser = await puppeteer.launch({ headless: "new" });
+            const page = await browser.newPage();
+            if (req.headers.cookie) {
+                const cookies = req.headers.cookie.split(';').map(c => {
+                    const [name, ...rest] = c.trim().split('=');
+                    return { name, value: rest.join('='), domain: 'localhost', path: '/' };
+                });
+                await page.setCookie(...cookies);
+            }
+            const pdfUrl = `http://localhost:${PORT}/quotation.html?id=${req.params.id}&generate_pdf=true`;
+            await page.goto(pdfUrl, { waitUntil: 'networkidle0' });
+            await page.emulateMediaType('print');
+            await page.evaluate(() => { if (typeof preparePrint === 'function') preparePrint(false); });
+            await page.waitForFunction('window.isPdfReady === true', { timeout: 15000 });
+            pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '15mm', bottom: '15mm', left: '15mm', right: '15mm' } });
+            await browser.close();
+        } catch (pdfErr) {
+            console.error("Chyba pri generovaní PDF:", pdfErr);
         }
-        const pdfUrl = `http://localhost:${PORT}/quotation.html?id=${req.params.id}&generate_pdf=true`;
-        await page.goto(pdfUrl, { waitUntil: 'networkidle0' });
-        await page.emulateMediaType('print');
-        await page.evaluate(() => { if (typeof preparePrint === 'function') preparePrint(false); });
-        await page.waitForFunction('window.isPdfReady === true', { timeout: 15000 });
-        pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '15mm', bottom: '15mm', left: '15mm', right: '15mm' } });
-        await browser.close();
-    } catch (pdfErr) {
-        console.error("Chyba pri generovaní PDF:", pdfErr);
-        return res.status(500).json({ error: "Nepodarilo sa vygenerovať PDF." });
     }
 
     // 2. Pripravíme prílohy
-    const attachments = [{ filename: `${doc.number}.pdf`, content: pdfBuffer }];
+    const attachments = [];
+    if (pdfBuffer) attachments.push({ filename: `${doc.number}.pdf`, content: pdfBuffer });
 
-    // Skúsime stiahnuť XML z Fakturuj.si, ak máme remoteId
-    if (apiConfig && doc.remoteId) {
-        let endpoint = "/invoices";
-        if (doc.number.includes("CP")) endpoint = "/quotations";
-        else if (doc.number.includes("ZP")) endpoint = "/advance-invoices";
-        
+    // Stiahneme XML, len ak je zaškrtnuté
+    if (req.body.includeXml === 'true' && apiConfig && doc.remoteId) {
+                let xmlUrl = `${apiConfig.url.replace(/\/$/, "")}/invoices/${doc.remoteId}/peppol/xml`;
+        if (doc.number.includes("CP")) xmlUrl = `${apiConfig.url.replace(/\/$/, "")}/quotations/${doc.remoteId}/peppol/xml`;
+        else if (doc.number.includes("ZP")) xmlUrl = `${apiConfig.url.replace(/\/$/, "")}/advance-invoices/${doc.remoteId}/peppol/xml`;
+
         try {
-            const xmlResponse = await axios.get(`${apiConfig.url.replace(/\/$/, "")}${endpoint}/${doc.remoteId}/ubl`, { 
-                headers: { "Authorization": `Bearer ${apiConfig.key}` } 
-            });
+            // Skúsime najprv nové /peppol/xml (pre faktúry), ak zlyhá, skúsime /ubl
+            let xmlResponse;
+            try {
+                xmlResponse = await axios.get(xmlUrl, { headers: { "Authorization": `Bearer ${apiConfig.key}` } });
+            } catch (e) {
+                const fallbackUrl = xmlUrl.replace("/peppol/xml", "/ubl");
+                xmlResponse = await axios.get(fallbackUrl, { headers: { "Authorization": `Bearer ${apiConfig.key}` } });
+            }
             attachments.push({ filename: `${doc.number}.xml`, content: Buffer.from(xmlResponse.data, 'utf8') });
-        } catch(e) { /* Ak UBL nie je dostupné, preskočíme */ }
+        } catch(e) { console.error("XML sa nepodarilo stiahnuť:", e.message); }
     }
 
     // Pridáme vlastné prílohy od používateľa
@@ -1274,6 +1331,67 @@ app.post("/api/send-email/:id", upload.array('attachments'), async (req, res) =>
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+app.get("/api/documents/:id/ubl", async (req, res) => {
+  try {
+    const filePath = getFilePath(req.params.id);
+    if (!filePath) return res.status(404).send("Dokument sa nenašiel.");
+    
+    const doc = new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document;
+    const apiConfig = getApiConfig(doc.companyId);
+    if (!apiConfig) return res.status(400).send("Pre túto firmu nie je nastavené API.");
+    if (!doc.remoteId) return res.status(400).send("Dokument ešte nebol odoslaný do Fakturuj.si.");
+
+    let xmlUrl = `${apiConfig.url.replace(/\/$/, "")}/invoices/${doc.remoteId}/peppol/xml`;
+    if (doc.number.includes("CP")) xmlUrl = `${apiConfig.url.replace(/\/$/, "")}/quotations/${doc.remoteId}/peppol/xml`;
+    else if (doc.number.includes("ZP")) xmlUrl = `${apiConfig.url.replace(/\/$/, "")}/advance-invoices/${doc.remoteId}/peppol/xml`;
+
+    let xmlResponse;
+    try {
+        xmlResponse = await axios.get(xmlUrl, { headers: { "Authorization": `Bearer ${apiConfig.key}` } });
+    } catch (e) {
+        // Ak zlyhá /peppol/xml, skúsime fallback /ubl
+        const fallbackUrl = xmlUrl.replace("/peppol/xml", "/ubl");
+        xmlResponse = await axios.get(fallbackUrl, { headers: { "Authorization": `Bearer ${apiConfig.key}` } });
+    }
+
+    res.setHeader("Content-Disposition", `attachment; filename="${doc.number}.xml"`);
+    res.setHeader("Content-Type", "application/xml");
+    res.send(xmlResponse.data);
+  } catch (err) {
+    res.status(500).send("Chyba pri sťahovaní XML z Fakturuj.si: " + err.message);
+  }
+});
+
+app.get("/api/documents/:id/pdf", async (req, res) => {
+  try {
+    const filePath = getFilePath(req.params.id);
+    if (!filePath) return res.status(404).send("Dokument sa nenašiel.");
+    
+    // Generovanie cez Puppeteer (rovnaké ako pri e-maile)
+    const browser = await puppeteer.launch({ headless: "new" });
+    const page = await browser.newPage();
+    if (req.headers.cookie) {
+        const cookies = req.headers.cookie.split(';').map(c => {
+            const [name, ...rest] = c.trim().split('=');
+            return { name, value: rest.join('='), domain: 'localhost', path: '/' };
+        });
+        await page.setCookie(...cookies);
+    }
+    const pdfUrl = `http://localhost:${PORT}/quotation.html?id=${req.params.id}&generate_pdf=true`;
+    await page.goto(pdfUrl, { waitUntil: 'networkidle0' });
+    await page.emulateMediaType('print');
+    await page.evaluate(() => { if (typeof preparePrint === 'function') preparePrint(false); });
+    await page.waitForFunction('window.isPdfReady === true', { timeout: 15000 });
+    const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '15mm', bottom: '15mm', left: '15mm', right: '15mm' } });
+    await browser.close();
+
+    res.setHeader("Content-Disposition", `attachment; filename="dokument_${req.params.id}.pdf"`);
+    res.setHeader("Content-Type", "application/pdf");
+    res.send(pdfBuffer);
+  } catch (err) {
+    res.status(500).send("Chyba pri generovaní PDF: " + err.message);
   }
 });
 

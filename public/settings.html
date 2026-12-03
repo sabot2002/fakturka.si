@@ -160,6 +160,47 @@
                     <input type="text" id="numFormat_pp" placeholder="YYCCCC" list="formatList" />
                 </div>
             </div>
+
+                        <div class="form-row">
+                <div class="form-group">
+                    <label>Dodací list (DL) - Prefix</label>
+                    <input type="text" id="numPrefix_dl" placeholder="DL" />
+                </div>
+                <div class="form-group">
+                    <label>Dodací list (DL) - Formát</label>
+                    <input type="text" id="numFormat_dl" placeholder="YYCCCC" list="formatList" />
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Daňový doklad (DDP) - Prefix</label>
+                    <input type="text" id="numPrefix_ddp" placeholder="DDP" />
+                </div>
+                <div class="form-group">
+                    <label>Daňový doklad (DDP) - Formát</label>
+                    <input type="text" id="numFormat_ddp" placeholder="YYCCCC" list="formatList" />
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Dobropis (DP) - Prefix</label>
+                    <input type="text" id="numPrefix_dp" placeholder="DP" />
+                </div>
+                <div class="form-group">
+                    <label>Dobropis (DP) - Formát</label>
+                    <input type="text" id="numFormat_dp" placeholder="YYCCCC" list="formatList" />
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Objednávka (OBJ) - Prefix</label>
+                    <input type="text" id="numPrefix_obj" placeholder="OBJ" />
+                </div>
+                <div class="form-group">
+                    <label>Objednávka (OBJ) - Formát</label>
+                    <input type="text" id="numFormat_obj" placeholder="YYCCCC" list="formatList" />
+                </div>
+            </div>
         </div>
 
         <datalist id="formatList">
@@ -223,6 +264,11 @@
             </div>
         </div>
 
+        <div style="display: flex; gap: 10px; margin-bottom: 20px; padding-top: 20px; border-top: 1px solid #eee;">
+            <button type="button" class="btn" style="background: #17a2b8;" onclick="exportCompanySettings()">📥 Exportovať nastavenia firmy</button>
+            <button type="button" class="btn" style="background: #6c757d;" onclick="document.getElementById('importSettingsFile').click()">📤 Importovať nastavenia firmy</button>
+            <input type="file" id="importSettingsFile" style="display: none;" accept=".json" onchange="importCompanySettings(this)">
+        </div>
         <h3>Používatelia (USER_1, USER_2...)</h3>
         <div id="usersContainer"></div>
 
@@ -374,6 +420,14 @@
         document.getElementById("numFormat_zp").value = cSet.numbering_zp?.format || "YYCCCC";
         document.getElementById("numPrefix_pp").value = cSet.numbering_pp?.prefix || "PP";
         document.getElementById("numFormat_pp").value = cSet.numbering_pp?.format || "YYCCCC";
+        document.getElementById("numPrefix_dl").value = cSet.numbering_dl?.prefix || "DL";
+        document.getElementById("numFormat_dl").value = cSet.numbering_dl?.format || "YYCCCC";
+        document.getElementById("numPrefix_ddp").value = cSet.numbering_ddp?.prefix || "DDP";
+        document.getElementById("numFormat_ddp").value = cSet.numbering_ddp?.format || "YYCCCC";
+        document.getElementById("numPrefix_dp").value = cSet.numbering_dp?.prefix || "DP";
+        document.getElementById("numFormat_dp").value = cSet.numbering_dp?.format || "YYCCCC";
+        document.getElementById("numPrefix_obj").value = cSet.numbering_obj?.prefix || "OBJ";
+        document.getElementById("numFormat_obj").value = cSet.numbering_obj?.format || "YYCCCC";
       }
 
       document.getElementById("settingsCompanySelector").addEventListener("change", (e) => {
@@ -437,6 +491,10 @@
             numbering_cp: { prefix: document.getElementById("numPrefix_cp").value, format: document.getElementById("numFormat_cp").value },
             numbering_zp: { prefix: document.getElementById("numPrefix_zp").value, format: document.getElementById("numFormat_zp").value },
             numbering_pp: { prefix: document.getElementById("numPrefix_pp").value, format: document.getElementById("numFormat_pp").value },
+            numbering_dl: { prefix: document.getElementById("numPrefix_dl").value, format: document.getElementById("numFormat_dl").value },
+            numbering_ddp: { prefix: document.getElementById("numPrefix_ddp").value, format: document.getElementById("numFormat_ddp").value },
+            numbering_dp: { prefix: document.getElementById("numPrefix_dp").value, format: document.getElementById("numFormat_dp").value },
+            numbering_obj: { prefix: document.getElementById("numPrefix_obj").value, format: document.getElementById("numFormat_obj").value },
           };
 
           if (!globalSettings.users) globalSettings.users = {};
@@ -515,6 +573,42 @@
             else alert("Chyba: " + data.error);
         } catch (err) { alert("Chyba pri nahrávaní súboru."); }
         finally { inputElement.value = ""; }
+      }
+
+            function exportCompanySettings() {
+          const compId = document.getElementById("settingsCompanySelector").value;
+          if (!compId) return alert("Najprv vyberte firmu.");
+          
+          const cSet = globalSettings.perCompany[compId] || {};
+          const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(cSet, null, 2));
+          const dlAnchorElem = document.createElement('a');
+          dlAnchorElem.setAttribute("href", dataStr);
+          dlAnchorElem.setAttribute("download", `nastavenia_firma_${compId}.json`);
+          dlAnchorElem.click();
+      }
+
+      function importCompanySettings(input) {
+          const file = input.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = function(e) {
+              try {
+                  const importedSettings = JSON.parse(e.target.result);
+                  const compId = document.getElementById("settingsCompanySelector").value;
+                  if (!compId) return alert("Najprv vyberte firmu.");
+                  
+                  if (!globalSettings.perCompany) globalSettings.perCompany = {};
+                  globalSettings.perCompany[compId] = importedSettings;
+                  
+                  // Okamžite prepíšeme formulár
+                  loadCompanySpecificSettings(compId);
+                  alert("Nastavenia boli úspešne naimportované. Nezabudnite ich uložiť tlačidlom dole!");
+              } catch (err) {
+                  alert("Chyba: Súbor nie je platný JSON.");
+              }
+          };
+          reader.readAsText(file);
+          input.value = "";
       }
     </script>
   </body>

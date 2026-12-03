@@ -477,13 +477,20 @@ function preparePrint(doPrint = true) {
   } else { triggerPrint(); }
 }
 
-function downloadUBL() {
-  if (!currentSavedId) { alert("Najprv musíte dokument uložiť."); return; }
-  window.location.href = `/api/documents/${currentSavedId}/ubl`;
-}
 
 async function pushToFakturuj() {
   if (!currentSavedId) { alert("Najprv musíte dokument uložiť."); return; }
+
+  // NOVÉ: Kontrola, či už nebol odoslaný
+  if (window.isDocumentAlreadySent) {
+      const isAdmin = sessionStorage.getItem("adminPwd") || (currentUserSession && currentUserSession.isAdmin);
+      if (!isAdmin) {
+          alert("Tento dokument už bol odoslaný do Fakturuj.si. Iba administrátor ho môže odoslať znova.");
+          return;
+      } else {
+          if (!confirm("POZOR: Tento dokument už raz bol odoslaný do Fakturuj.si.\nNaozaj ho chcete odoslať znova?")) return;
+      }
+  }
   const companyId = document.getElementById("companySelect").value;
   const clientId = document.getElementById("clientSelect").value;
   const client = allClients.find(c => String(c.id) === String(clientId));
@@ -574,12 +581,15 @@ async function sendEmailFromModal() {
     const subject = document.getElementById("emailSubject").value;
     const body = document.getElementById("emailBody").value;
     const customFiles = document.getElementById("emailCustomAttachments").files;
+    const includePdf = document.getElementById("attachPdf").checked;
+    const includeXml = document.getElementById("attachXml").checked;
 
-    // Vytvoríme FormData pre odoslanie súborov
     const formData = new FormData();
     formData.append("to", to);
     formData.append("subject", subject);
     formData.append("body", body);
+    formData.append("includePdf", includePdf);
+    formData.append("includeXml", includeXml);
     for (let i = 0; i < customFiles.length; i++) {
         formData.append("attachments", customFiles[i]);
     }
@@ -595,7 +605,6 @@ async function sendEmailFromModal() {
             alert("E-mail bol úspešne odoslaný.");
             document.getElementById("emailModal").style.display = "none";
             
-            // Zmena stavu na SENT
             const statusSelect = document.getElementById("remoteStatusSelect");
             if (statusSelect && docType === "CP") {
                 statusSelect.value = "SENT";
@@ -646,5 +655,73 @@ function updateCpStatusVisuals() {
         warning.title = "CP schválená, je možné vytvoriť faktúru.";
     } else {
         warning.style.display = "none";
+    }
+}
+async function downloadPdfFromModal() {
+    try {
+        const res = await fetch(`/api/documents/${currentSavedId}/pdf`);
+        if (res.ok) {
+            const blob = await res.blob();
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.style.display = 'none';
+            a.href = url;
+            a.download = `dokument_${getDisplayId(currentSavedId)}.pdf`;
+            document.body.appendChild(a);
+            a.click();
+            window.URL.revokeObjectURL(url);
+            a.remove();
+        } else {
+            const errorText = await res.text();
+            alert("Chyba pri generovaní PDF: " + errorText);
+        }
+    } catch (err) {
+        alert("Chyba komunikácie so serverom.");
+    }
+}
+
+async function downloadXmlFromModal() {
+    try {
+        const res = await fetch(`/api/documents/${currentSavedId}/ubl`);
+        if (res.ok) {
+            const blob = await res.blob();
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.style.display = 'none';
+            a.href = url;
+            a.download = `dokument_${getDisplayId(currentSavedId)}.xml`;
+            document.body.appendChild(a);
+            a.click();
+            window.URL.revokeObjectURL(url);
+            a.remove();
+        } else {
+            const errorText = await res.text();
+            alert("Chyba pri sťahovaní XML: " + errorText);
+        }
+    } catch (err) {
+        alert("Chyba komunikácie so serverom.");
+    }
+}
+async function downloadXml() {
+    if (!currentSavedId) { alert("Najprv musíte dokument uložiť."); return; }
+    try {
+        const res = await fetch(`/api/documents/${currentSavedId}/ubl`);
+        if (res.ok) {
+            const blob = await res.blob();
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.style.display = 'none';
+            a.href = url;
+            a.download = `dokument_${getDisplayId(currentSavedId)}.xml`;
+            document.body.appendChild(a);
+            a.click();
+            window.URL.revokeObjectURL(url);
+            a.remove();
+        } else {
+            const errorText = await res.text();
+            alert("Chyba pri sťahovaní XML: " + errorText);
+        }
+    } catch (err) {
+        alert("Chyba komunikácie so serverom.");
     }
 }

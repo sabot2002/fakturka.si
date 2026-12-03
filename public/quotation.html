@@ -202,9 +202,9 @@
             Uložiť ako kópiu
           </button>
           
-          <button class="btn btn-primary" id="downloadUblBtn" onclick="downloadUBL()" style="background-color: #6f42c1; display: none;">
-            📥 Stiahnuť UBL (XML)
-          </button>
+         <button class="btn btn-primary" id="downloadUblBtn" onclick="downloadXml()" style="background-color: #6f42c1; display: none;">
+           📥 Stiahnuť UBL (XML)
+         </button>
           <button class="btn btn-success" id="pushToFakturujBtn" onclick="pushToFakturuj()" style="background-color: #0056b3; display: none;">
             🚀 Odoslať do Fakturuj.si
           </button>
@@ -722,12 +722,28 @@
           <textarea id="emailBody" rows="8" style="width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; font-family: inherit; flex: 1; resize: vertical;"></textarea>
         </div>
         
-        <div style="margin-bottom: 20px; background: #f8f9fa; padding: 15px; border-radius: 6px; border: 1px solid #eee;">
-            <label style="display:block; margin-bottom:5px; font-weight:bold; font-size:14px;">Prílohy:</label>
-            <ul id="emailAttachments" style="margin-top: 5px; padding-left: 20px; font-size: 14px; margin-bottom: 10px;"></ul>
+         <div style="margin-bottom: 20px; background: #f8f9fa; padding: 15px; border-radius: 6px; border: 1px solid #eee;">
+            <label style="display:block; margin-bottom:5px; font-weight:bold; font-size:14px;">Prílohy (zaškrtnite pre priloženie k e-mailu):</label>
             
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px;">
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <input type="checkbox" id="attachPdf" checked style="width: 18px; height: 18px;">
+                    <label for="attachPdf" style="font-size: 14px; margin: 0;">PDF (z aplikácie)</label>
+                </div>
+                <button type="button" class="btn btn-small" style="background: #6f42c1; padding: 2px 8px; font-size: 12px;" onclick="downloadPdfFromModal()">📥 Stiahnuť</button>
+            </div>
+            
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <input type="checkbox" id="attachXml" checked style="width: 18px; height: 18px;">
+                    <label for="attachXml" style="font-size: 14px; margin: 0;">XML (Peppol z Fakturuj.si)</label>
+                </div>
+                <button type="button" class="btn btn-small" style="background: #6f42c1; padding: 2px 8px; font-size: 12px;" onclick="downloadXmlFromModal()">📥 Stiahnuť</button>
+            </div>
+
+            <label style="display:block; margin-bottom:5px; font-weight:bold; font-size:14px; margin-top: 15px;">Vlastné prílohy:</label>
             <input type="file" id="emailCustomAttachments" multiple style="font-size: 14px;" onchange="handleCustomAttachments(this)">
-            <div style="font-size: 12px; color: #666; margin-top: 5px;">Môžete pridať vlastné súbory (napr. výkresy, fotky).</div>
+            <ul id="emailAttachments" style="margin-top: 5px; padding-left: 20px; font-size: 14px; margin-bottom: 0;"></ul>
         </div>
         
         <div style="display: flex; justify-content: flex-end; gap: 10px;">

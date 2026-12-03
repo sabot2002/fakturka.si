@@ -53,7 +53,12 @@ function loadSavedDocument(id, asInvoice = false) {
       }
 
       if (!asInvoice) {
-        isDocLocked = doc.isLocked === true || doc.isLocked === "true";
+        const rStatus = doc.remoteStatus || "CREATED";
+        const isLockedByStatus = (rStatus === "ACCEPTED" || rStatus === "ORDERED" || rStatus === "CONVERTED_TO_INVOICE");
+        
+        // Ak je stav Schválená, Objednaná alebo Vyfakturovaná, automaticky zamkneme (pokiaľ nie je admin)
+        const isAdmin = (currentUserSession && currentUserSession.isAdmin) || sessionStorage.getItem("adminPwd");
+        isDocLocked = (doc.isLocked === true || doc.isLocked === "true" || isLockedByStatus) && !isAdmin;
         
         const companyBtn = document.getElementById("changeCompanyBtn");
         if (companyBtn) {
@@ -95,10 +100,12 @@ function loadSavedDocument(id, asInvoice = false) {
         if (dType === "CP") {
           if (statusSelectGroup) statusSelectGroup.style.display = "block";
           if (statusSelect) statusSelect.value = doc.remoteStatus || "CREATED";
-          updateCpStatusVisuals(); // <--- TOTO PRIDAJ SEM
           
-          const isApproved = (doc.remoteStatus === "APPROVED" || doc.remoteStatus === "ORDERED");
-          if (isApproved && !hasZpChild && !hasPpChild && !isDocLocked) {
+          updateCpStatusVisuals();
+          
+          // OPRAVA: Zmena APPROVED na ACCEPTED a ODSTRÁNENIE podmienky !isDocLocked
+          const isApproved = (doc.remoteStatus === "ACCEPTED" || doc.remoteStatus === "ORDERED");
+          if (isApproved && !hasZpChild && !hasPpChild) {
             document.getElementById("createZpBtn").style.display = "inline-block";
             document.getElementById("createInvoiceBtn").style.display = "inline-block";
           }
@@ -121,20 +128,36 @@ function loadSavedDocument(id, asInvoice = false) {
             }
         }
 
-        if (dType === "ZP" || dType === "PP" || dType === "VF") {
+        if (dType === "CP" || dType === "ZP" || dType === "PP" || dType === "VF") {
           document.getElementById("downloadUblBtn").style.display = "inline-block";
         } else {
           document.getElementById("downloadUblBtn").style.display = "none";
         }
         
         if (dType === "CP" || dType === "ZP" || dType === "PP" || dType === "VF") {
-          document.getElementById("pushToFakturujBtn").style.display = "inline-block";
+          const btnPush = document.getElementById("pushToFakturujBtn");
+          btnPush.style.display = "inline-block";
           
-          // NOVÉ: Ak už bol dokument odoslaný do Fakturuj.si (má remoteId), zobrazíme aj tlačidlo pre e-mail
           if (doc.remoteId) {
               document.getElementById("sendEmailBtn").style.display = "inline-block";
+              window.isDocumentAlreadySent = true; // Uložíme si stav pre kontrolu pri kliknutí
+              
+              const isAdmin = sessionStorage.getItem("adminPwd") || (currentUserSession && currentUserSession.isAdmin);
+              if (!isAdmin) {
+                  btnPush.disabled = true;
+                  btnPush.style.opacity = "0.5";
+                  btnPush.title = "Tento dokument už bol odoslaný do Fakturuj.si.";
+              } else {
+                  btnPush.disabled = false;
+                  btnPush.style.opacity = "1";
+                  btnPush.title = "Odoslať znova (Admin).";
+              }
           } else {
               document.getElementById("sendEmailBtn").style.display = "none";
+              window.isDocumentAlreadySent = false;
+              btnPush.disabled = false;
+              btnPush.style.opacity = "1";
+              btnPush.title = "Odoslať do Fakturuj.si.";
           }
           
         } else {
@@ -436,10 +459,19 @@ async function createAdvanceInvoice() {
     });
   });
 
+  // Výpočet novej splatnosti pre faktúru
+  const today = new Date();
+  const issueDateStr = today.toISOString().split("T")[0];
+  const cSet = appSettings.perCompany && appSettings.perCompany[companyId] ? appSettings.perCompany[companyId] : appSettings;
+  const daysToAdd = parseInt(cSet.faDueDays) || 15;
+  const dueDateObj = new Date(today);
+  dueDateObj.setDate(dueDateObj.getDate() + daysToAdd);
+  const validUntilStr = dueDateObj.toISOString().split("T")[0];
+
   const documentData = {
-    issueDate: new Date().toISOString().split("T")[0],
-    deliveryDate: new Date().toISOString().split("T")[0],
-    validUntil: document.getElementById("validUntil").value,
+    issueDate: issueDateStr,
+    deliveryDate: issueDateStr,
+    validUntil: validUntilStr,
     companyId, clientId,
     parentDocument: currentSavedId,
     companySnapshot: cSnapshot,
@@ -524,6 +556,18 @@ async function createSettlementInvoice() {
     });
   });
 
+  const grandTotalStr = document.getElementById("grandTotal").textContent;
+  const finalToPay = parseFloat(grandTotalStr.replace(" €", "").replace(",", ".")) || 0;
+  
+  let isFullyPaid = false;
+
+  // NOVÉ: Kontrola doplatku
+  if (finalToPay > 0) {
+      alert(`POZOR: Zálohová faktúra nepokrýva celú sumu.\nZostáva doplatiť: ${grandTotalStr}`);
+  } else {
+      isFullyPaid = true;
+  }
+
   const documentData = {
     issueDate: new Date().toISOString().split("T")[0],
     deliveryDate: new Date().toISOString().split("T")[0],
@@ -536,9 +580,10 @@ async function createSettlementInvoice() {
         subtotal: document.getElementById("subtotal").textContent, 
         discountTotal: document.getElementById("discountTotal").textContent, 
         vatTotal: document.getElementById("vatTotal").textContent, 
-        grandTotal: document.getElementById("grandTotal").textContent,
+        grandTotal: grandTotalStr,
         advancePayment: advancePaymentAmount > 0 ? advancePaymentAmount.toFixed(2) + " €" : null
     },
+    isPaid: isFullyPaid // Ak je doplatok 0, automaticky označíme ako zaplatené
   };
 
   try {
