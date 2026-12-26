@@ -100,7 +100,9 @@ app.use(
 
 app.use(express.static(path.join(__dirname, "public")));
 
-const dataDir = path.join(__dirname, "data");
+const dataDir = path.resolve(
+  process.env.DATA_DIR || path.join(__dirname, "data")
+);
 const documentArchive = createDocumentArchive({
   directory: path.join(dataDir, "documents"),
 });
@@ -108,7 +110,7 @@ const expenseArchive = createExpenseArchive({
   directory: path.join(dataDir, "expense-attachments"),
 });
 const settingsPath = path.join(dataDir, "settings.json");
-if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir);
+fs.mkdirSync(dataDir, { recursive: true });
 
 async function archiveRemoteDocumentArtifacts(document, apiConfig = getConfiguredApiConfig(document.companyId)) {
   if (!apiConfig || !document.remoteId) return { stored: [], pending: [], errors: [] };
