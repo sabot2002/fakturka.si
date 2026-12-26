@@ -1,6 +1,130 @@
 // quotation_ui.js
 
-function getDisplayId(id) { return !id ? "Koncept" : id.split("_").pop(); }
+const currentVatRates = [0, 5, 19, 23];
+const knownVatPayerTypes = [
+  "NON_VAT_PAYER",
+  "VAT_PAYER",
+  "SECTION_7",
+  "SECTION_7A",
+  "SECTION_7_AND_7A",
+];
+
+function getEditorCompany() {
+  const companyId = document.getElementById("companySelect")?.value;
+  return (String(currentCompanySnapshot?.id) === String(companyId) ? currentCompanySnapshot : null)
+    || allCompanies.find((company) => String(company.id) === String(companyId))
+    || null;
+}
+
+function getEditorVatStatus(company = getEditorCompany()) {
+  return String(company?.vatPayerType || "").toUpperCase();
+}
+
+function isEditorVatStatusConfigured(company = getEditorCompany()) {
+  return knownVatPayerTypes.includes(getEditorVatStatus(company));
+}
+
+function isEditorVatPayer(company = getEditorCompany()) {
+  const status = getEditorVatStatus(company);
+  if (knownVatPayerTypes.includes(status)) return status === "VAT_PAYER";
+  return Boolean(String(company?.icDph || "").trim());
+}
+
+function isEditorNonVatPayer(company = getEditorCompany()) {
+  const status = getEditorVatStatus(company);
+  return knownVatPayerTypes.includes(status) && status !== "VAT_PAYER";
+}
+
+function getEditorVatStatusNote(company = getEditorCompany()) {
+  switch (getEditorVatStatus(company)) {
+    case "NON_VAT_PAYER":
+      return "Nie sme platiteľom DPH.";
+    case "SECTION_7":
+      return "Osoba registrovaná podľa § 7 zákona č. 222/2004 Z. z.; nie je platiteľom DPH.";
+    case "SECTION_7A":
+      return "Osoba registrovaná podľa § 7a zákona č. 222/2004 Z. z.; nie je platiteľom DPH.";
+    case "SECTION_7_AND_7A":
+      return "Osoba registrovaná podľa § 7 a § 7a zákona č. 222/2004 Z. z.; nie je platiteľom DPH.";
+    default:
+      return "";
+  }
+}
+
+function isLegacyVatStatusNote(value) {
+  return [
+    "nie sme platca dph",
+    "nie sme platcami dph",
+    "nie sme platiteľ dph",
+    "nie sme platiteľom dph",
+  ].includes(String(value || "").trim().toLowerCase().replace(/\.$/, ""));
+}
+
+function getVatRateOptions(selectedRate = 0) {
+  const rates = isEditorNonVatPayer() ? [0] : [...currentVatRates];
+  const normalizedRate = Number(selectedRate);
+  if (Number.isFinite(normalizedRate) && !rates.includes(normalizedRate)) rates.push(normalizedRate);
+  return rates
+    .sort((left, right) => left - right)
+    .map((rate) => `<option value="${rate}" ${rate === normalizedRate ? "selected" : ""}>${rate}%</option>`)
+    .join("");
+}
+
+function applyVatProfileToEditor() {
+  const company = getEditorCompany();
+  const warning = document.getElementById("vatProfileWarning");
+  if (warning) {
+    warning.style.display = company && !isEditorVatStatusConfigured(company) ? "block" : "none";
+  }
+  const nonVatPayer = isEditorNonVatPayer(company);
+  document.querySelectorAll("#itemsBody .item-vat").forEach((select) => {
+    if (nonVatPayer) select.value = "0";
+    const itemRow = select.closest("tr");
+    const grouped = itemRow?.classList.contains("grouped-row");
+    const documentLocked = Boolean(isDocLocked);
+    const selectedRate = select.value || 0;
+    select.innerHTML = getVatRateOptions(selectedRate);
+    select.value = String(selectedRate);
+    select.disabled = nonVatPayer || grouped || documentLocked;
+  });
+
+  document.querySelectorAll(".vat-column, .vat-print-column").forEach((column) => {
+    column.style.display = nonVatPayer ? "none" : "";
+  });
+  const editorVatSummaryRow = document.getElementById("editorVatSummaryRow");
+  const printVatSummaryRow = document.getElementById("p-vat-summary-row");
+  if (editorVatSummaryRow) editorVatSummaryRow.style.display = nonVatPayer ? "none" : "";
+  if (printVatSummaryRow) printVatSummaryRow.style.display = nonVatPayer ? "none" : "flex";
+  const priceHeader = document.getElementById("itemPriceHeading");
+  const totalHeader = document.getElementById("itemTotalHeading");
+  if (priceHeader) priceHeader.textContent = nonVatPayer ? "Cena" : "Cena bez DPH";
+  if (totalHeader) totalHeader.textContent = nonVatPayer ? "Spolu" : "Spolu s DPH";
+  const printPriceHeader = document.getElementById("print-price-heading");
+  const printTotalHeader = document.getElementById("print-total-heading");
+  if (printPriceHeader) printPriceHeader.innerHTML = nonVatPayer ? "Cena / MJ" : "Cena<br />bez DPH / MJ";
+  if (printTotalHeader) printTotalHeader.innerHTML = nonVatPayer ? "Spolu" : "Cena<br />s DPH";
+  const subtotalLabel = document.getElementById("subtotalLabel");
+  if (subtotalLabel) subtotalLabel.textContent = docType === "DP"
+    ? "Základ dobropisu:"
+    : nonVatPayer
+      ? "Medzisúčet:"
+      : docType === "ZP" ? "Hodnota položiek (bez DPH):" : "Medzisúčet (bez DPH):";
+  const printTotalLabel = document.getElementById("p-grandtotal-label");
+  if (printTotalLabel && docType !== "ZP" && docType !== "DDP") {
+    printTotalLabel.textContent = docType === "DP"
+      ? "SUMA DOBROPISU"
+      : nonVatPayer ? "CELKOVÁ SUMA" : "CELKOVÁ SUMA s DPH";
+  }
+}
+
+function getDisplayId(id) {
+  if (!id) return "Koncept";
+  const document = allDocsForCheck?.find((doc) => {
+    const internalId = `${doc.companyId}_${doc.number}`;
+    const remoteId = doc.remoteNumber ? `${doc.companyId}_${doc.remoteNumber}` : null;
+    return String(id) === internalId || String(id) === remoteId;
+  });
+  return document?.displayNumber || document?.remoteNumber || id.split("_").pop();
+}
 function formatDate(dateStr, formatStr) {
   if (!dateStr) return "-";
   const parts = dateStr.split("-");
@@ -46,6 +170,9 @@ function selectItem(type, item) {
     closeModal("companyModal");
     if (typeof filterClientsForCompany === "function") filterClientsForCompany(item.id);
     if (!currentSavedId && typeof setDefaultDates === "function") setDefaultDates(item.id, docType);
+    applyVatProfileToEditor();
+    calculateTotals();
+    updatePreviewsFromData();
   }
   if (!currentSavedId) saveDraft();
 }
@@ -53,6 +180,7 @@ function updatePreviewsFromData() {
   const cId = document.getElementById("companySelect").value;
   const clId = document.getElementById("clientSelect").value;
   const company = allCompanies.find((c) => String(c.id) === String(cId));
+  applyVatProfileToEditor();
   if (company) {
     document.getElementById("previewCompanyName").textContent = company.name;
     document.getElementById("previewCompanyDetails").textContent = `IČO: ${company.ico || "-"} | DIČ: ${company.dic || "-"}`;
@@ -74,29 +202,33 @@ function toggleAll(source) { document.querySelectorAll(".select-item").forEach((
 function addRow() {
   const tbody = document.getElementById("itemsBody");
   const tr = document.createElement("tr");
+  const defaultVatRate = isEditorVatPayer() ? 23 : 0;
   tr.innerHTML = `
       <td><input type="checkbox" class="select-item"></td>
       <td><input type="text" class="item-code" readonly style="background-color: #f8f9fa; border: none; padding: 5px;"></td>
       <td><input type="text" placeholder="Kód alebo názov..." class="item-desc" oninput="handleItemSearch(this); if(!currentSavedId) saveDraft();" autocomplete="off"></td>
-      <td><input type="number" value="1" min="1" class="item-qty" onchange="calculateTotals(); if(!currentSavedId) saveDraft();"></td>
+      <td><input type="number" value="1" min="${docType === "DP" ? "0.01" : "1"}" step="${docType === "DP" ? "0.01" : "1"}" class="item-qty" onchange="calculateTotals(); if(!currentSavedId) saveDraft();"></td>
       <td><input type="text" value="ks" class="item-unit" onchange="if(!currentSavedId) saveDraft();"></td>
       <td><input type="number" value="0.00" step="0.01" min="0" class="item-price" onchange="calculateTotals(); if(!currentSavedId) saveDraft();"></td>
       <td><input type="number" value="0" min="0" max="100" class="item-discount" onchange="calculateTotals(); if(!currentSavedId) saveDraft();"></td>
-      <td><select class="item-vat" onchange="calculateTotals(); if(!currentSavedId) saveDraft();"><option value="0">0%</option><option value="23">23%</option></select></td>
+      <td class="vat-column"><select class="item-vat" onchange="calculateTotals(); if(!currentSavedId) saveDraft();">${getVatRateOptions(defaultVatRate)}</select></td>
       <td class="item-total" style="font-weight: bold;">0.00 €</td>
       <td><button class="btn btn-secondary" style="padding: 5px 10px; background: #dc3545; border: none;" onclick="this.closest('tr').remove(); calculateTotals(); if(!currentSavedId) saveDraft();">X</button></td>
   `;
   tbody.appendChild(tr);
+  applyVatProfileToEditor();
 }
 function groupSelected() {
   const rows = document.querySelectorAll("#itemsBody tr");
   let selectedRows = [], totalBasePrice = 0, originalItems = [];
+  const selectedVatRates = new Set();
   rows.forEach((row) => {
     const checkbox = row.querySelector(".select-item");
     if (checkbox && checkbox.checked) {
       const qty = parseFloat(row.querySelector(".item-qty").value) || 0;
       const price = parseFloat(row.querySelector(".item-price").value) || 0;
       const discount = parseFloat(row.querySelector(".item-discount").value) || 0;
+      selectedVatRates.add(parseFloat(row.querySelector(".item-vat").value) || 0);
       totalBasePrice += qty * price * (1 - discount / 100);
       originalItems.push({
         code: row.querySelector(".item-code").value, desc: row.querySelector(".item-desc").value,
@@ -107,6 +239,11 @@ function groupSelected() {
     }
   });
   if (selectedRows.length < 2) { alert("Vyberte aspoň dve položky."); return; }
+  if (selectedVatRates.size > 1) {
+    alert("Položky s rôznymi sadzbami DPH nemožno spojiť do jedného riadka.");
+    return;
+  }
+  const groupVatRate = [...selectedVatRates][0] || 0;
   selectedRows.forEach((row) => row.remove());
   const tr = document.createElement("tr");
   tr.classList.add("grouped-row");
@@ -119,71 +256,178 @@ function groupSelected() {
       <td><input type="text" class="item-unit" value="ks" readonly></td>
       <td><input type="number" class="item-price" value="${totalBasePrice.toFixed(2)}" readonly></td>
       <td><input type="number" class="item-discount" value="0" readonly></td>
-      <td><select class="item-vat" disabled><option value="0">0%</option></select></td>
+      <td class="vat-column"><select class="item-vat" disabled>${getVatRateOptions(groupVatRate)}</select></td>
       <td class="item-total" style="font-weight: bold;">${totalBasePrice.toFixed(2)} €</td>
-      <td style="display: flex; gap: 5px;"><button class="btn btn-secondary" style="padding: 5px 10px; background: #dc3545; border: none;" onclick="this.closest('tr').remove(); calculateTotals(); if(!currentSavedId) saveDraft();">X</button><button class="btn btn-primary" style="padding: 5px 10px;" onclick="ungroupRow(this); if(!currentSavedId) saveDraft();">↺</button></td>
+      <td class="item-actions"><button class="btn btn-primary" type="button" title="Zobraziť skryté položky" onclick="toggleGroupedDetails(this)">+</button><button class="btn btn-secondary" type="button" style="background: #dc3545; border: none;" onclick="this.closest('tr').remove(); calculateTotals(); if(!currentSavedId) saveDraft();">X</button><button class="btn btn-primary" type="button" title="Rozbaliť na samostatné položky" onclick="ungroupRow(this); if(!currentSavedId) saveDraft();">↺</button></td>
   `;
   document.getElementById("itemsBody").appendChild(tr);
   document.getElementById("selectAll").checked = false;
   calculateTotals();
   if (!currentSavedId) saveDraft();
 }
+
+function parseOriginalGroupedItems(value) {
+  let items = value;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (items && typeof items === "object" && !Array.isArray(items) && items["#text"] !== undefined) {
+      items = items["#text"];
+    }
+    if (typeof items !== "string") break;
+    try {
+      items = JSON.parse(items);
+    } catch {
+      throw new Error("Údaje skrytých položiek nie sú platný JSON.");
+    }
+  }
+
+  if (items && typeof items === "object" && !Array.isArray(items) && items.item !== undefined) {
+    items = items.item;
+  }
+  if (!Array.isArray(items)) items = [items];
+  if (items.length === 0 || items.some((item) => !item || typeof item !== "object")) {
+    throw new Error("Skryté položky v doklade chýbajú.");
+  }
+
+  return items.map((item) => ({
+    code: item.code || "",
+    desc: String(item.desc ?? item.description ?? ""),
+    qty: item.qty ?? item.quantity ?? 1,
+    unit: item.unit || "ks",
+    price: item.price ?? item.unitPrice ?? 0,
+    discount: item.discount ?? 0,
+    vat: item.vat ?? item.vatRate ?? 0,
+    total: item.total ?? item.lineTotal ?? "0.00 €",
+  }));
+}
+
+function toggleGroupedDetails(buttonElement) {
+  const row = buttonElement.closest("tr");
+  const currentDetails = row.querySelector(".grouped-item-details");
+  if (currentDetails) {
+    currentDetails.remove();
+    buttonElement.textContent = "+";
+    buttonElement.title = "Zobraziť skryté položky";
+    return;
+  }
+
+  let originalItems;
+  try {
+    originalItems = parseOriginalGroupedItems(row.dataset.originalItems);
+  } catch (error) {
+    alert(error.message);
+    return;
+  }
+
+  const details = document.createElement("div");
+  details.className = "grouped-item-details";
+  originalItems.forEach((item) => {
+    const line = document.createElement("div");
+    const discount = Number(item.discount) > 0 ? `, zľava ${item.discount}%` : "";
+    line.textContent = `${item.code ? `${item.code} – ` : ""}${item.desc}: ${item.qty} ${item.unit} × ${item.price} €, DPH ${item.vat}%${discount} (${item.total})`;
+    details.appendChild(line);
+  });
+  row.querySelector(".item-desc").closest("td").appendChild(details);
+  buttonElement.textContent = "−";
+  buttonElement.title = "Skryť položky";
+}
+
 function ungroupRow(buttonElement) {
   const row = buttonElement.closest("tr");
-  let originalItems = [];
+  let originalItems;
   try {
-    if (!row.dataset.originalItems) throw new Error("Chýbajú dáta");
-    originalItems = JSON.parse(row.dataset.originalItems);
-    if (typeof originalItems === "string") originalItems = JSON.parse(originalItems);
-    if (!Array.isArray(originalItems)) originalItems = [originalItems];
-  } catch (e) { alert("Chyba: Nepodarilo sa načítať skryté položky."); return; }
-  row.remove();
+    originalItems = parseOriginalGroupedItems(row.dataset.originalItems);
+  } catch (error) {
+    alert(error.message);
+    return;
+  }
+
+  let insertAfter = row;
   originalItems.forEach((item) => {
     const tr = document.createElement("tr");
     tr.classList.add("just-ungrouped");
     tr.innerHTML = `
           <td><input type="checkbox" class="select-item" checked></td> 
-          <td><input type="text" class="item-code" value="${item.code}" readonly style="background-color: #f8f9fa; border: none; padding: 5px;"></td>
-          <td><input type="text" class="item-desc" value="${item.desc}" oninput="handleItemSearch(this); if(!currentSavedId) saveDraft();" autocomplete="off"></td>
-          <td><input type="number" value="${item.qty}" min="1" class="item-qty" onchange="calculateTotals(); if(!currentSavedId) saveDraft();"></td>
-          <td><input type="text" value="${item.unit}" class="item-unit" onchange="if(!currentSavedId) saveDraft();"></td>
-          <td><input type="number" value="${item.price}" step="0.01" min="0" class="item-price" onchange="calculateTotals(); if(!currentSavedId) saveDraft();"></td>
-          <td><input type="number" value="${item.discount}" min="0" max="100" class="item-discount" onchange="calculateTotals(); if(!currentSavedId) saveDraft();"></td>
-          <td><select class="item-vat" onchange="calculateTotals(); if(!currentSavedId) saveDraft();"><option value="0" ${item.vat == "0" ? "selected" : ""}>0%</option><option value="23" ${item.vat == "23" ? "selected" : ""}>23%</option></select></td>
-          <td class="item-total" style="font-weight: bold;">${item.total}</td>
+          <td><input type="text" class="item-code" value="${escapeHtml(item.code)}" readonly style="background-color: #f8f9fa; border: none; padding: 5px;"></td>
+          <td><input type="text" class="item-desc" value="${escapeHtml(item.desc)}" oninput="handleItemSearch(this); if(!currentSavedId) saveDraft();" autocomplete="off"></td>
+          <td><input type="number" value="${escapeHtml(item.qty)}" min="${docType === "DP" ? "0.01" : "1"}" step="${docType === "DP" ? "0.01" : "1"}" class="item-qty" onchange="calculateTotals(); if(!currentSavedId) saveDraft();"></td>
+          <td><input type="text" value="${escapeHtml(item.unit)}" class="item-unit" onchange="if(!currentSavedId) saveDraft();"></td>
+          <td><input type="number" value="${escapeHtml(item.price)}" step="0.01" min="0" class="item-price" onchange="calculateTotals(); if(!currentSavedId) saveDraft();"></td>
+          <td><input type="number" value="${escapeHtml(item.discount)}" min="0" max="100" class="item-discount" onchange="calculateTotals(); if(!currentSavedId) saveDraft();"></td>
+          <td class="vat-column"><select class="item-vat" onchange="calculateTotals(); if(!currentSavedId) saveDraft();">${getVatRateOptions(item.vat)}</select></td>
+          <td class="item-total" style="font-weight: bold;">${escapeHtml(item.total)}</td>
           <td><button class="btn btn-secondary" style="padding: 5px 10px; background: #dc3545; border: none;" onclick="this.closest('tr').remove(); calculateTotals(); if(!currentSavedId) saveDraft();">X</button></td>
       `;
-    document.getElementById("itemsBody").appendChild(tr);
+    insertAfter.after(tr);
+    insertAfter = tr;
   });
+  row.remove();
   document.getElementById("selectAll").checked = false;
   calculateTotals();
 }
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    "\"": "&quot;",
+    "'": "&#39;",
+  })[character]);
+}
 function calculateTotals() {
+  applyVatProfileToEditor();
   let subtotal = 0, vatTotal = 0, discountTotal = 0;
+  const nonVatPayer = isEditorNonVatPayer();
+  const isTaxDocument = docType === "DDP";
   document.querySelectorAll("#itemsBody tr").forEach((row) => {
     const qty = parseFloat(row.querySelector(".item-qty").value) || 0;
     const price = parseFloat(row.querySelector(".item-price").value) || 0;
     const discount = parseFloat(row.querySelector(".item-discount").value) || 0;
-    const vatRate = parseFloat(row.querySelector(".item-vat").value) || 0;
+    const vatRate = nonVatPayer ? 0 : parseFloat(row.querySelector(".item-vat").value) || 0;
     const rowDiscountValue = qty * price * (discount / 100);
     discountTotal += rowDiscountValue;
     const rowSub = qty * price * (1 - discount / 100);
     const rowVat = rowSub * (vatRate / 100);
-    row.querySelector(".item-total").textContent = (rowSub + rowVat).toFixed(2) + " €";
+    const itemTotal = isTaxDocument
+      ? parseCurrencyAmount(row.querySelector(".item-total").textContent)
+      : rowSub + rowVat;
+    row.querySelector(".item-total").textContent = itemTotal.toFixed(2) + " €";
     subtotal += rowSub;
-    vatTotal += rowVat;
+    vatTotal += isTaxDocument ? itemTotal - rowSub : rowVat;
   });
   document.getElementById("subtotal").textContent = subtotal.toFixed(2) + " €";
   document.getElementById("discountTotal").textContent = discountTotal.toFixed(2) + " €";
   document.getElementById("vatTotal").textContent = vatTotal.toFixed(2) + " €";
-  let rawTotal = subtotal + vatTotal;
-  if (advancePaymentAmount > 0) {
+  const rawTotal = subtotal + vatTotal;
+  const isAdvanceInvoice = docType === "ZP";
+  const adjustmentAmount = isAdvanceInvoice ? advanceRequestedAmount : advancePaymentAmount;
+  document.getElementById("subtotalLabel").textContent = docType === "DP"
+    ? "Základ dobropisu:"
+    : nonVatPayer
+      ? "Medzisúčet:"
+      : isAdvanceInvoice
+      ? "Hodnota položiek (bez DPH):"
+      : "Medzisúčet (bez DPH):";
+  document.getElementById("advancePaymentLabel").textContent = isAdvanceInvoice
+    ? "Záloha na úhradu:"
+    : "Zaplatená záloha:";
+  document.getElementById("grandTotalLabel").textContent = docType === "DP"
+    ? "Suma dobropisu:"
+    : isAdvanceInvoice ? "Suma na úhradu:" : "Celkom k úhrade:";
+
+  if (adjustmentAmount > 0) {
     document.getElementById("advancePaymentRow").style.display = "table-row";
-    document.getElementById("advancePaymentTotal").textContent = "-" + advancePaymentAmount.toFixed(2) + " €";
-    let finalToPay = Math.max(0, rawTotal - advancePaymentAmount);
+    document.getElementById("advancePaymentTotal").textContent = isAdvanceInvoice
+      ? adjustmentAmount.toFixed(2) + " €"
+      : "-" + adjustmentAmount.toFixed(2) + " €";
+    document.getElementById("advancePaymentTotal").style.color = isAdvanceInvoice ? "#212529" : "#dc3545";
+    const finalToPay = isAdvanceInvoice
+      ? Math.min(rawTotal, adjustmentAmount)
+      : Math.max(0, rawTotal - adjustmentAmount);
     document.getElementById("grandTotal").textContent = finalToPay.toFixed(2) + " €";
   } else {
     document.getElementById("advancePaymentRow").style.display = "none";
+    document.getElementById("advancePaymentTotal").style.color = "#dc3545";
     document.getElementById("grandTotal").textContent = rawTotal.toFixed(2) + " €";
   }
 }
@@ -281,8 +525,9 @@ function selectItemFromDropdown(item) {
   }
 
   row.querySelector(".item-price").value = cena;
-  row.querySelector(".item-vat").value = vat;
+  row.querySelector(".item-vat").value = isEditorNonVatPayer() ? 0 : vat;
   
+  applyVatProfileToEditor();
   calculateTotals();
   if (!currentSavedId) saveDraft();
 }
@@ -303,11 +548,21 @@ function openModal(modalId) {
 function closeModal(modalId) { document.getElementById(modalId).style.display = "none"; }
 
 function preparePrint(doPrint = true) {
+  document.getElementById("printDocumentBtn")?.classList.remove("next-step-attention");
   let docTitle = "Cenová ponuka:";
   if (docType === "PP" || docType === "VF") docTitle = "Faktúra:";
   if (docType === "ZP") docTitle = "Zálohová faktúra:";
+  if (docType === "DP") docTitle = "Dobropis:";
+  if (docType === "DDP") docTitle = "Daňový doklad k prijatej platbe:";
   document.getElementById("p-doc-type-title").textContent = docTitle;
   document.getElementById("p-doc-number").textContent = getDisplayId(currentSavedId);
+  const creditNoteReference = document.getElementById("p-credit-note-reference");
+  if (creditNoteReference) {
+    creditNoteReference.style.display = docType === "DP" ? "block" : "none";
+    document.getElementById("p-credit-note-original").textContent = docType === "DP"
+      ? getDisplayId(window.currentCreditNoteReference)
+      : "";
+  }
 
   const dateFormat = appSettings.dateFormat || "DD.MM.YYYY";
   const rawIssueDate = document.getElementById("issueDate").value;
@@ -317,16 +572,26 @@ function preparePrint(doPrint = true) {
   document.getElementById("p-date-issue-2").textContent = formatDate(rawIssueDate, dateFormat);
   document.getElementById("p-date-valid-2").textContent = formatDate(rawValidDate, dateFormat);
   document.getElementById("p-delivery-date").textContent = formatDate(rawDeliveryDate, dateFormat);
+  document.getElementById("p-delivery-label").textContent = docType === "DDP" ? "Dátum prijatia platby:" : "Dátum dodania:";
+  document.getElementById("p-validity-label").textContent = docType === "DDP" ? "Zálohová faktúra:" : "Dátum splatnosti:";
+  document.getElementById("p-payment-method-label").textContent = docType === "DDP" ? "Stav platby:" : "Spôsob platby:";
+  if (docType === "DDP") {
+    document.getElementById("p-date-valid-2").textContent = window.currentAdvanceInvoiceNumber || "";
+    document.getElementById("p-payment-method-2").textContent = "Prijatá";
+  }
   document.getElementById("p-date-issue-cp").textContent = formatDate(rawIssueDate, dateFormat);
   document.getElementById("p-date-valid-cp").textContent = formatDate(rawValidDate, dateFormat);
 
   const cId = document.getElementById("companySelect").value;
-  let company = currentCompanySnapshot || allCompanies.find((c) => String(c.id) === String(cId));
+  let company = (String(currentCompanySnapshot?.id) === String(cId) ? currentCompanySnapshot : null)
+    || allCompanies.find((c) => String(c.id) === String(cId));
 
   let filePrefix = "Dokument";
   if (docType === "CP") filePrefix = "Cenova_ponuka";
   else if (docType === "ZP") filePrefix = "Zalohova_faktura";
   else if (docType === "PP" || docType === "VF") filePrefix = "Faktura";
+  else if (docType === "DP") filePrefix = "Dobropis";
+  else if (docType === "DDP") filePrefix = "Danovy_doklad_k_prijatej_platbe";
 
   let docNumStr = getDisplayId(currentSavedId) || "Koncept";
   let compNameClean = company ? company.name.replace(/[^a-zA-Z0-9]/g, "_").replace(/_+/g, "_") : "Firma";
@@ -348,12 +613,17 @@ function preparePrint(doPrint = true) {
       document.getElementById("p-company-icdph").textContent = company.icDph;
     } else {
       document.getElementById("p-company-icdph-label").style.display = "none";
-      document.getElementById("p-company-icdph").textContent = "Nie sme platca DPH";
+      document.getElementById("p-company-icdph").textContent = "";
     }
 
-    document.getElementById("p-company-dph-note").textContent = company.dphNote || "";
+    const vatStatusNote = getEditorVatStatusNote(company);
+    document.getElementById("p-company-dph-note").textContent = isLegacyVatStatusNote(company.dphNote)
+      ? vatStatusNote
+      : company.dphNote || vatStatusNote;
     document.getElementById("p-company-register-note").textContent = company.registerNote || "";
-    document.getElementById("p-company-dph-note-bottom").textContent = company.dphNoteBottom || "";
+    document.getElementById("p-company-dph-note-bottom").textContent = isLegacyVatStatusNote(company.dphNoteBottom)
+      ? ""
+      : company.dphNoteBottom || "";
     document.getElementById("p-bank-connection").textContent = company.bankConnection || "";
     document.getElementById("p-iban").textContent = company.iban || "";
 
@@ -369,12 +639,9 @@ function preparePrint(doPrint = true) {
          contactPerson = currentUserSession.name || ""; contactPhone = currentUserSession.phone || ""; contactEmail = currentUserSession.email || "";
       }
     } else {
-      const mainUserId = cSet.mainUserId;
-      if (mainUserId && appSettings.users && appSettings.users[mainUserId]) {
-        const mainUser = appSettings.users[mainUserId];
-        contactPerson = mainUser.contactPerson || mainUser.name || "";
-        contactPhone = mainUser.phone || ""; contactEmail = mainUser.email || "";
-      } else { contactPerson = "Meno osoby"; contactPhone = "+421 ..."; contactEmail = "email@firma.sk"; }
+      contactPerson = "Meno osoby";
+      contactPhone = "+421 ...";
+      contactEmail = "email@firma.sk";
     }
 
     document.getElementById("p-contact-person").textContent = contactPerson;
@@ -383,7 +650,7 @@ function preparePrint(doPrint = true) {
 
     let paymentMethod = docType === "CP" ? (cSet.cpPaymentMethod || "Prevodom") : (cSet.faPaymentMethod || "Prevodom");
     document.getElementById("p-payment-method-cp").textContent = paymentMethod;
-    document.getElementById("p-payment-method-2").textContent = paymentMethod;
+    if (docType !== "DDP") document.getElementById("p-payment-method-2").textContent = paymentMethod;
 
     const printLogo = document.getElementById("p-logo");
     let useUserLogo = false; let userLogoData = "";
@@ -412,11 +679,17 @@ function preparePrint(doPrint = true) {
     else document.getElementById("invoice-final-recipient-block").style.display = "none";
     document.getElementById("invoice-bank-block").style.display = "block";
     const cSet = (appSettings.perCompany && appSettings.perCompany[cId]) ? appSettings.perCompany[cId] : {};
-    document.getElementById("p-invoice-footer").textContent = cSet.invoiceFooterText || "Faktúra slúži zároveň ako dodací list";
+    document.getElementById("p-invoice-footer").textContent = docType === "DDP" || docType === "DP"
+      ? ""
+      : cSet.invoiceFooterText || "Faktúra slúži zároveň ako dodací list";
     document.getElementById("p-custom-text").textContent = "";
     let vs = currentSavedId ? getDisplayId(currentSavedId).replace(/[^0-9]/g, "") : "0";
     document.getElementById("p-vs").textContent = vs;
     document.getElementById("p-ks").textContent = cSet.constantSymbol || "0008";
+    if (docType === "DDP") {
+      document.getElementById("p-vs").textContent = window.currentAdvanceVariableSymbol
+        || String(window.currentAdvanceInvoiceNumber || "").replace(/\D/g, "");
+    }
   }
 
   const clId = document.getElementById("clientSelect").value;
@@ -442,34 +715,68 @@ function preparePrint(doPrint = true) {
     if (!desc) return;
     const qty = row.querySelector(".item-qty").value;
     const unit = row.querySelector(".item-unit").value;
-    const price = parseFloat(row.querySelector(".item-price").value).toFixed(2);
+    const rawPrice = parseFloat(row.querySelector(".item-price").value) || 0;
+    const price = (docType === "DP" ? -Math.abs(rawPrice) : rawPrice).toFixed(2);
     const discount = row.querySelector(".item-discount").value;
     const vat = row.querySelector(".item-vat").value;
-    const totalStr = row.querySelector(".item-total").textContent;
+    const rawTotal = parseCurrencyAmount(row.querySelector(".item-total").textContent);
+    const totalStr = `${(docType === "DP" ? -Math.abs(rawTotal) : rawTotal).toFixed(2)} €`;
     const tr = document.createElement("tr");
     tr.innerHTML = `
       <td style="text-align: center;">${code}</td><td>${desc}</td><td style="text-align: center;">${qty}</td>
       <td style="text-align: center;">${unit}</td><td style="text-align: right;">${price} €</td>
-      <td style="text-align: center;">${discount}%</td><td style="text-align: center;">${vat}%</td><td style="text-align: right;">${totalStr}</td>
+      <td style="text-align: center;">${discount}%</td><td class="vat-print-column" style="text-align: center;">${vat}%</td><td style="text-align: right;">${totalStr}</td>
     `;
     printBody.appendChild(tr);
   });
+  applyVatProfileToEditor();
 
-  document.getElementById("p-subtotal").textContent = document.getElementById("subtotal").textContent;
-  document.getElementById("p-vat").textContent = document.getElementById("vatTotal").textContent;
+  const subtotalValue = parseCurrencyAmount(document.getElementById("subtotal").textContent);
+  const vatValue = parseCurrencyAmount(document.getElementById("vatTotal").textContent);
+  document.getElementById("p-subtotal").textContent = `${(docType === "DP" ? -Math.abs(subtotalValue) : subtotalValue).toFixed(2)} €`;
+  document.getElementById("p-vat").textContent = `${(docType === "DP" ? -Math.abs(vatValue) : vatValue).toFixed(2)} €`;
   document.getElementById("p-discount").textContent = document.getElementById("discountTotal").textContent;
+  const isAdvanceInvoice = docType === "ZP";
+  document.getElementById("p-subtotal-label").textContent = isAdvanceInvoice
+    ? "Hodnota položiek"
+    : docType === "DDP" ? "Základ dane" : "Spolu";
+  if (docType === "DP") document.getElementById("p-subtotal-label").textContent = "Základ dobropisu";
+  document.getElementById("p-grandtotal-label").textContent = isAdvanceInvoice
+    ? "SUMA NA ÚHRADU"
+    : docType === "DDP" ? "SUMA PRIJATEJ PLATBY"
+      : docType === "DP" ? "SUMA DOBROPISU"
+        : "CELKOVÁ SUMA s DPH";
+  if (docType !== "ZP" && docType !== "DDP" && isEditorNonVatPayer(company)) {
+    document.getElementById("p-grandtotal-label").textContent = docType === "DP"
+      ? "SUMA DOBROPISU"
+      : "CELKOVÁ SUMA";
+  }
 
   const advanceRow = document.getElementById("p-advance-row");
-  if (advancePaymentAmount > 0) {
+  const adjustmentAmount = isAdvanceInvoice ? advanceRequestedAmount : advancePaymentAmount;
+  if (adjustmentAmount > 0) {
     advanceRow.style.display = "flex";
-    document.getElementById("p-advance-amount").textContent = "-" + advancePaymentAmount.toFixed(2) + " €";
-  } else { advanceRow.style.display = "none"; }
-  document.getElementById("p-grandtotal").textContent = document.getElementById("grandTotal").textContent;
+    document.getElementById("p-advance-label").textContent = isAdvanceInvoice
+      ? "Záloha na úhradu:"
+      : "Zaplatená záloha:";
+    document.getElementById("p-advance-amount").textContent = isAdvanceInvoice
+      ? adjustmentAmount.toFixed(2) + " €"
+      : "-" + adjustmentAmount.toFixed(2) + " €";
+    document.getElementById("p-advance-amount").style.color = isAdvanceInvoice ? "#212529" : "#dc3545";
+  } else {
+    advanceRow.style.display = "none";
+  }
+  const grandTotalValue = parseCurrencyAmount(document.getElementById("grandTotal").textContent);
+  document.getElementById("p-grandtotal").textContent = `${(docType === "DP" ? -Math.abs(grandTotalValue) : grandTotalValue).toFixed(2)} €`;
 
   const printLogo = document.getElementById("p-logo");
-  const triggerPrint = () => { 
-      window.isPdfReady = true; // <-- NOVÉ: Signál pre Puppeteer
-      if (doPrint) setTimeout(() => window.print(), 100); 
+  const triggerPrint = () => {
+    const markReady = () => {
+      window.isPdfReady = true;
+      if (doPrint) setTimeout(() => window.print(), 100);
+    };
+    if (window.paymentQrPromise) window.paymentQrPromise.then(markReady);
+    else markReady();
   };
   if (printLogo.src && printLogo.style.display !== "none") {
     if (printLogo.complete) triggerPrint();
@@ -480,10 +787,43 @@ function preparePrint(doPrint = true) {
 
 async function pushToFakturuj() {
   if (!currentSavedId) { alert("Najprv musíte dokument uložiť."); return; }
+  if (docType === "CP" && window.isRemoteQuotationStateLocked) {
+    alert("Cenová ponuka je schválená alebo už fakturovaná. Jej obsah ani zmeny už nemožno odoslať.");
+    return;
+  }
 
-  // NOVÉ: Kontrola, či už nebol odoslaný
-  if (window.isDocumentAlreadySent) {
-      const isAdmin = sessionStorage.getItem("adminPwd") || (currentUserSession && currentUserSession.isAdmin);
+  const isUpdatingQuotation = docType === "CP"
+    && window.isDocumentAlreadySent
+    && window.remoteChangesPending;
+  const isUpdatingAdvanceInvoice = docType === "ZP"
+    && window.isDocumentAlreadySent
+    && window.remoteChangesPending;
+  if (docType === "CP" && window.isDocumentAlreadySent && !isUpdatingQuotation) {
+    alert("Cenová ponuka je už synchronizovaná. Najprv ju upravte a uložte.");
+    return;
+  }
+  if (docType === "ZP" && window.isDocumentAlreadySent && !isUpdatingAdvanceInvoice) {
+    alert("Zálohová faktúra už bola odoslaná. Aktualizovať ju môže Administrátor po jej vrátení do stavu „Vytvorená“.");
+    return;
+  }
+  if (window.isDocumentAlreadySent && docType === "DDP") {
+    alert("Platba k tomuto daňovému dokladu už bola zaregistrovaná vo Fakturuj.si.");
+    return;
+  }
+  if (isUpdatingAdvanceInvoice) {
+    const isAdmin = Number(sessionStorage.getItem("adminUnlockedUntil")) > Date.now()
+      || (currentUserSession && currentUserSession.isAdmin);
+    if (!isAdmin) {
+      alert("Aktualizovať zálohovú faktúru môže iba Administrátor.");
+      return;
+    }
+    if (!confirm("Aktualizovať existujúcu zálohovú faktúru vo Fakturuj.si? Pôvodné číslo dokladu zostane zachované.")) {
+      return;
+    }
+  }
+  if (window.isDocumentAlreadySent && docType !== "CP" && docType !== "DDP" && docType !== "ZP") {
+      const isAdmin = Number(sessionStorage.getItem("adminUnlockedUntil")) > Date.now()
+        || (currentUserSession && currentUserSession.isAdmin);
       if (!isAdmin) {
           alert("Tento dokument už bol odoslaný do Fakturuj.si. Iba administrátor ho môže odoslať znova.");
           return;
@@ -491,35 +831,25 @@ async function pushToFakturuj() {
           if (!confirm("POZOR: Tento dokument už raz bol odoslaný do Fakturuj.si.\nNaozaj ho chcete odoslať znova?")) return;
       }
   }
-  const companyId = document.getElementById("companySelect").value;
-  const clientId = document.getElementById("clientSelect").value;
-  const client = allClients.find(c => String(c.id) === String(clientId));
-
-  const remoteIdObj = client.fakturujIds ? (client.fakturujIds[companyId] || client.fakturujIds) : null;
-  const remoteClientId = remoteIdObj ? remoteIdObj.client : null;
-
-  if (!remoteClientId) {
-      const goToClients = confirm("POZOR: Vybraný klient ešte nie je zosynchronizovaný s Fakturuj.si pre túto firmu.\n\nChcete prejsť do sekcie Klienti?");
-      if (goToClients) window.location.href = "/clients.html";
-      return;
-  }
-
   const btn = document.getElementById("pushToFakturujBtn");
   const originalText = btn.innerHTML;
   btn.innerHTML = "Odosielam..."; btn.disabled = true;
 
   try {
     // Posielame bez e-mailu, len čisté dáta
-    const res = await fetch(`/api/push-to-fakturuj/${currentSavedId}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sendToCustomer: false })
+    const res = await fetch(`/api/push-to-fakturuj/${encodeURIComponent(currentSavedId)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sendToCustomer: false,
+      }),
     });
     const data = await res.json();
     if (data.success) {
-        alert("Dokument bol úspešne odoslaný do Fakturuj.si!");
-        // Zobrazíme tlačidlo pre e-mail
-        document.getElementById("sendEmailBtn").style.display = "inline-block";
-        // Obnovíme stránku, aby sa načítali nové stavy a prepísal sa dokument
-        window.location.reload();
+        alert(data.message || "Dokument bol úspešne odoslaný do Fakturuj.si!");
+        const url = new URL(window.location.href);
+        if (!window.currentDocumentEmailSentAt) url.searchParams.set("nextStep", "send");
+        window.location.assign(url.toString());
     } else {
         alert("Chyba: " + data.error);
     }
@@ -527,29 +857,150 @@ async function pushToFakturuj() {
   finally { btn.innerHTML = originalText; btn.disabled = false; }
 }
 
-// NOVÉ: Funkcia pre otvorenie modálneho okna
-function openEmailModal() {
-    const clientId = document.getElementById("clientSelect").value;
-    const client = allClients.find(c => String(c.id) === String(clientId));
-    
-    if (!client || !client.email) {
-        alert("Klient nemá vyplnený e-mail.");
-        return;
+function renderDocumentWorkflow(documentData = window.currentDocumentWorkflow) {
+    if (!documentData || !window.fakturujWorkflow) return;
+    const workflow = window.fakturujWorkflow.getDocumentWorkflow(documentData, appSettings);
+    const statusLabels = {
+        done: "Hotovo",
+        pending: "Čaká na krok",
+        waiting: "Čaká na udalosť",
+        blocked: "Zablokované",
+        "not-required": "Nevyžaduje sa",
+        unknown: "Overiť",
+        sent: "Odoslané",
+        delivered: "Doručené",
+        failed: "Chyba",
+    };
+    const renderSteps = (list) => {
+        if (!list) return;
+        list.replaceChildren(...workflow.steps.map((step) => {
+            const item = document.createElement("li");
+            const heading = document.createElement("strong");
+            heading.textContent = `${step.label}: ${statusLabels[step.status] || step.status}. `;
+            item.append(heading, document.createTextNode(step.detail));
+            return item;
+        }));
+    };
+
+    const pageStatus = document.getElementById("documentWorkflowStatus");
+    const pageNext = document.getElementById("documentWorkflowNextAction");
+    if (pageStatus && pageNext) {
+        pageStatus.hidden = false;
+        pageNext.textContent = `Nasleduje: ${workflow.nextAction}`;
+        renderSteps(document.getElementById("documentWorkflowSummarySteps"));
     }
 
-    document.getElementById("emailTo").value = client.email;
+    const modalNext = document.getElementById("dispatchWorkflowNextAction");
+    if (modalNext) {
+        modalNext.textContent = `Nasleduje: ${workflow.nextAction}`;
+        renderSteps(document.getElementById("dispatchWorkflowSteps"));
+    }
+
+    const companyId = String(documentData.companyId || document.getElementById("companySelect")?.value || "");
+    const companySettings = appSettings.perCompany?.[companyId] || {};
+    const hasSmtpConfig = Boolean(
+        (companySettings.smtpHost && companySettings.smtpUser && companySettings.smtpPass)
+        || (companySettings.accountantSmtpHost
+          && companySettings.accountantSmtpUser
+          && companySettings.accountantSmtpPass),
+    );
+    const sendButton = document.getElementById("sendEmailConfirmBtn");
+    if (sendButton) sendButton.disabled = workflow.emailBlockedUntilSync || !hasSmtpConfig;
+    const manualButton = document.getElementById("manualCustomerSendBtn");
+    if (manualButton) manualButton.disabled = workflow.emailBlockedUntilSync;
+    const emailHelp = document.getElementById("dispatchEmailBlockedHelp");
+    if (emailHelp) {
+        emailHelp.style.display = workflow.emailBlockedUntilSync || !hasSmtpConfig ? "block" : "none";
+        emailHelp.textContent = workflow.emailBlockedUntilSync
+            ? "Najskôr synchronizujte doklad cez tlačidlo nižšie. E-mail sa sprístupní po potvrdení Fakturuj.si."
+            : !hasSmtpConfig
+              ? "SMTP nie je nakonfigurované. Doklad môžete odoslať iným spôsobom a odoslanie tu zaznamenať."
+              : "";
+    }
+
+    const syncButton = document.getElementById("pushToFakturujBtn");
+    const syncStep = workflow.steps.find((step) => step.id === "fakturuj");
+    const hasPendingRemoteChanges = documentData.remoteChangesPending === true
+        || documentData.remoteChangesPending === "true";
+    if (syncButton && (workflow.docType === "DP"
+        || syncStep?.status === "not-required"
+        || (syncStep?.status === "done" && !hasPendingRemoteChanges))) {
+        syncButton.style.display = "none";
+    } else if (syncButton && syncStep?.status === "blocked") {
+        syncButton.disabled = true;
+        syncButton.title = syncStep.detail;
+    }
+}
+
+function openEmailModal() {
+    const companyId = document.getElementById("companySelect").value;
+    const clientId = document.getElementById("clientSelect").value;
+    const client = allClients.find(c => String(c.id) === String(clientId));
+
+    window.xmlRetryMode = false;
+    document.getElementById("manualCustomerSendBtn").style.display = "inline-block";
+    document.getElementById("manualCustomerSendHelp").style.display = "block";
+    document.getElementById("emailModalTitle").textContent = `Odoslať ${docType === "CP" ? "cenovú ponuku" : "doklad"} zákazníkovi`;
+    document.getElementById("sendEmailConfirmBtn").textContent = "Odoslať e-mail zákazníkovi";
+    document.getElementById("attachPdf").disabled = false;
+    document.getElementById("attachXml").disabled = false;
+    document.getElementById("emailCustomAttachments").disabled = false;
+    const companySettings = appSettings.perCompany?.[String(companyId)] || {};
+    const hasAccountantSmtp = Boolean(
+      companySettings.accountantSmtpHost
+      && companySettings.accountantSmtpUser
+      && companySettings.accountantSmtpPass,
+    );
+    document.getElementById("accountantSenderRow").style.display = hasAccountantSmtp
+      ? "block"
+      : "none";
+    document.getElementById("sendFromAccountant").checked = false;
+    document.getElementById("emailTo").value = client
+      ? client.email || ""
+      : currentClientSnapshot?.email || "";
     
     // Predvyplnenie textu
     document.getElementById("emailSubject").value = `Dokument ${getDisplayId(currentSavedId)}`;
     document.getElementById("emailBody").value = `Dobrý deň,\n\nv prílohe Vám zasielame dokument ${getDisplayId(currentSavedId)}.\n\nS pozdravom,\nVertis, s.r.o.`;
     
+    const usesFakturujApi = companyUsesFakturujApi(document.getElementById("companySelect").value);
+    const hasXmlAttachment = docType === "DDP"
+      || (docType !== "CP" && usesFakturujApi && Boolean(window.currentDocumentRemoteId));
+    document.getElementById("attachXml").checked = hasXmlAttachment;
+    document.getElementById("emailXmlAttachmentRow").style.display = hasXmlAttachment ? "flex" : "none";
+    document.querySelector('label[for="attachXml"]').textContent = docType === "DDP"
+      ? "UBL XML (lokálny daňový doklad)"
+      : "UBL/XML z Fakturuj.si (príloha e-mailu)";
+
     // Zobrazenie základných príloh
-    document.getElementById("emailAttachments").innerHTML = `<li>PDF (${getDisplayId(currentSavedId)}.pdf)</li><li>XML (pre Peppol)</li>`;
+    document.getElementById("emailAttachments").innerHTML = `<li>PDF (${getDisplayId(currentSavedId)}.pdf)</li>${hasXmlAttachment ? "<li>UBL XML</li>" : ""}`;
     
     // Reset custom inputu
     document.getElementById("emailCustomAttachments").value = "";
-    
+
+    renderDocumentWorkflow();
     document.getElementById("emailModal").style.display = "block";
+}
+
+function openXmlRetryModal() {
+    openEmailModal();
+    window.xmlRetryMode = true;
+    document.getElementById("manualCustomerSendBtn").style.display = "none";
+    document.getElementById("manualCustomerSendHelp").style.display = "none";
+    document.getElementById("emailTo").value = window.currentXmlDeliveryRecipient
+      || document.getElementById("emailTo").value;
+    document.getElementById("emailSubject").value = `Doposlanie XML – ${getDisplayId(currentSavedId)}`;
+    document.getElementById("emailBody").value = `Dobrý deň,\n\nv prílohe Vám doposielame XML súbor k dokumentu ${getDisplayId(currentSavedId)}.\n\nS pozdravom,\nVertis, s.r.o.`;
+    document.getElementById("emailModalTitle").textContent = "Doposlať chýbajúce XML zákazníkovi";
+    document.getElementById("attachPdf").checked = false;
+    document.getElementById("attachPdf").disabled = true;
+    document.getElementById("attachXml").checked = true;
+    document.getElementById("attachXml").disabled = true;
+    document.getElementById("emailCustomAttachments").value = "";
+    document.getElementById("emailCustomAttachments").disabled = true;
+    document.getElementById("emailAttachments").innerHTML = "<li>Chýbajúce XML z Fakturuj.si</li>";
+    document.getElementById("sendEmailConfirmBtn").textContent = "Odoslať chýbajúce XML";
+    renderDocumentWorkflow();
 }
 
 // NOVÉ: Funkcia na spracovanie vlastných príloh
@@ -575,9 +1026,12 @@ function handleCustomAttachments(input) {
 // NOVÉ: Funkcia pre odoslanie
 async function sendEmailFromModal() {
     const btn = document.getElementById("sendEmailConfirmBtn");
+    const emailInput = document.getElementById("emailTo");
+    if (!emailInput.reportValidity()) return;
+
     btn.innerHTML = "Odosielam..."; btn.disabled = true;
 
-    const to = document.getElementById("emailTo").value;
+    const to = emailInput.value;
     const subject = document.getElementById("emailSubject").value;
     const body = document.getElementById("emailBody").value;
     const customFiles = document.getElementById("emailCustomAttachments").files;
@@ -590,76 +1044,182 @@ async function sendEmailFromModal() {
     formData.append("body", body);
     formData.append("includePdf", includePdf);
     formData.append("includeXml", includeXml);
+    formData.append("sendFromAccountant", document.getElementById("sendFromAccountant").checked);
+    if (window.xmlRetryMode) formData.append("xmlRetry", "true");
     for (let i = 0; i < customFiles.length; i++) {
         formData.append("attachments", customFiles[i]);
     }
 
     try {
-        const res = await fetch(`/api/send-email/${currentSavedId}`, {
+        const res = await fetch(`/api/send-email/${encodeURIComponent(currentSavedId)}`, {
             method: "POST",
             body: formData
         });
         const data = await res.json();
         
         if (data.success) {
-            alert("E-mail bol úspešne odoslaný.");
+            alert([
+                "E-mail bol úspešne odoslaný.",
+                ...(Array.isArray(data.warnings) ? data.warnings : []),
+            ].join("\n\n"));
             document.getElementById("emailModal").style.display = "none";
-            
-            const statusSelect = document.getElementById("remoteStatusSelect");
-            if (statusSelect && docType === "CP") {
-                statusSelect.value = "SENT";
-                await updateRemoteStatus("SENT");
+            document.getElementById("sendEmailBtn").classList.remove("next-step-attention");
+            window.currentDocumentEmailSentAt = true;
+            if (window.currentDocumentWorkflow) {
+                window.currentDocumentWorkflow.emailSentAt = new Date().toISOString();
+                window.currentDocumentWorkflow.customerDeliveryMethod = "email";
             }
+            if (data.xmlDeliveryStatus) {
+                window.currentDocumentXmlDeliveryStatus = data.xmlDeliveryStatus;
+                window.currentXmlDeliveryRecipient = to;
+            }
+            const statusSelect = docType === "CP"
+              ? document.getElementById("remoteStatusSelect")
+              : docType === "ZP"
+                ? document.getElementById("invoiceStatusSelect")
+                : null;
+            const canMarkSentAfterEmail = docType === "ZP"
+              || (docType === "CP" && window.currentDocumentRemoteId);
+            if (statusSelect && canMarkSentAfterEmail) {
+                const currentRemoteState = statusSelect.dataset.currentState || statusSelect.value;
+                if (currentRemoteState === "CREATED" && statusSelect.value === currentRemoteState) {
+                    if (await updateRemoteStatus("SENT")) {
+                        if (window.currentDocumentWorkflow) {
+                            window.currentDocumentWorkflow.remoteStatus = "SENT";
+                        }
+                        statusSelect.value = "SENT";
+                        statusSelect.dataset.currentState = "SENT";
+                        statusSelect.className = "status-select status-SENT";
+                        const saveStatusButton = docType === "ZP"
+                          ? document.getElementById("saveInvoiceStatusBtn")
+                          : null;
+                        if (saveStatusButton) {
+                            saveStatusButton.style.display = "none";
+                            saveStatusButton.disabled = true;
+                            saveStatusButton.classList.remove("next-step-attention");
+                        }
+                        if (docType === "ZP") {
+                            window.location.reload();
+                            return;
+                        }
+                    } else {
+                        statusSelect.value = currentRemoteState;
+                    }
+                }
+            }
+            if (docType === "CP") updateCpStatusVisuals();
+            const retryXmlEmailBtn = document.getElementById("retryXmlEmailBtn");
+            if (retryXmlEmailBtn) {
+                retryXmlEmailBtn.style.display = docType === "PP"
+                  && window.currentDocumentXmlDeliveryStatus === "pending"
+                  ? "inline-block"
+                  : "none";
+            }
+            highlightNextDocumentStep({
+                remoteId: window.currentDocumentRemoteId,
+                emailSentAt: window.currentDocumentEmailSentAt,
+                xmlDeliveryStatus: window.currentDocumentXmlDeliveryStatus,
+            }, docType, companyUsesFakturujApi(document.getElementById("companySelect").value));
+            renderDocumentWorkflow();
         } else {
             alert("Chyba pri odosielaní e-mailu: " + data.error);
         }
     } catch (err) {
         alert("Chyba pri komunikácii so serverom.");
     } finally {
-        btn.innerHTML = "Odoslať e-mail"; btn.disabled = false;
+        btn.innerHTML = "Odoslať e-mail zákazníkovi";
+        renderDocumentWorkflow();
     }
 }
-function togglePaidStatus() {
+
+async function markCustomerSentManually() {
     if (!currentSavedId) {
         alert("Najprv uložte dokument.");
-        document.getElementById("isPaidCheckbox").checked = false;
         return;
     }
-    const isChecked = document.getElementById("isPaidCheckbox").checked;
-    fetch(`/api/documents/${currentSavedId}/paid`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ paid: isChecked })
-    }).then(res => res.json()).then(data => {
-        if (data.success) {
-            alert(isChecked ? "Dokument označený ako zaplatený." : "Značka zaplatenej faktúry odstránená.");
-            window.location.reload();
-        } else {
-            alert("Chyba: " + data.error);
-            document.getElementById("isPaidCheckbox").checked = !isChecked;
+    if (window.fakturujWorkflow.getDocumentWorkflow(window.currentDocumentWorkflow, appSettings).emailBlockedUntilSync) {
+        alert("Najskôr synchronizujte doklad s Fakturuj.si.");
+        return;
+    }
+    if (!confirm("Označiť dokument ako odoslaný zákazníkovi iným spôsobom? Túto voľbu použite až po jeho manuálnom odoslaní.")) {
+        return;
+    }
+
+    const button = document.getElementById("manualCustomerSendBtn");
+    button.disabled = true;
+    try {
+        const response = await fetch(
+            `/api/documents/${encodeURIComponent(currentSavedId)}/mark-sent-to-customer`,
+            { method: "POST" },
+        );
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+            throw new Error(data.error || "Stav dokladu sa nepodarilo zmeniť.");
         }
-    });
+
+        document.getElementById("emailModal").style.display = "none";
+        alert("Doklad je označený ako odoslaný zákazníkovi. E-mail sa neodoslal a stav vo Fakturuj.si ani na Finančnej správe sa nezmenil.");
+        window.location.reload();
+    } catch (error) {
+        alert(`Stav dokladu sa nepodarilo zmeniť: ${error.message}`);
+    } finally {
+        button.disabled = false;
+    }
+}
+
+function recordAdvancePaymentFromEditor() {
+    if (!currentSavedId) {
+        alert("Najprv uložte dokument.");
+        return;
+    }
+    if (docType !== "ZP") {
+        alert("Lokálne platby možno evidovať iba pri zálohovej faktúre.");
+        return;
+    }
+    window.openAdvancePaymentDialog(
+        currentSavedId,
+        window.currentZpRemainingAmount,
+        null,
+        () => window.location.reload(),
+    );
 }
 function updateCpStatusVisuals() {
     const select = document.getElementById("remoteStatusSelect");
     const warning = document.getElementById("cpStatusWarning");
-    if (!select || !warning) return;
+    const sendCustomerWarning = document.getElementById("cpSendCustomerWarning");
+    const statusHelp = document.getElementById("cpStatusHelp");
+    if (!select) return;
 
     const val = select.value;
+    const isSynced = Boolean(window.currentDocumentRemoteId);
+    const wasSentToCustomer = Boolean(window.currentDocumentEmailSentAt);
+    if (statusHelp && wasSentToCustomer) statusHelp.textContent = "";
+    const createdOption = select.querySelector('option[value="CREATED"]');
+    const sentOption = select.querySelector('option[value="SENT"]');
+    if (createdOption) {
+        createdOption.textContent = isSynced && !wasSentToCustomer
+            ? "Odoslaná do Fakturuj.si"
+            : "Vytvorená";
+    }
+    if (sentOption) sentOption.textContent = "Odoslaná zákazníkovi";
+
     // Zmena farby selectu
     select.className = "status-select status-" + val;
     
     // Zobrazenie/skrytie ikony
-    if (val === "ACCEPTED" || val === "ORDERED") {
+    if (warning && (val === "ACCEPTED" || val === "ORDERED")) {
         warning.style.display = "inline-block";
         warning.title = "CP schválená, je možné vytvoriť faktúru.";
-    } else {
+    } else if (warning) {
         warning.style.display = "none";
+    }
+    if (sendCustomerWarning) {
+        sendCustomerWarning.style.display = isSynced && !wasSentToCustomer ? "inline-block" : "none";
     }
 }
 async function downloadPdfFromModal() {
     try {
-        const res = await fetch(`/api/documents/${currentSavedId}/pdf`);
+        const res = await fetch(`/api/documents/${encodeURIComponent(currentSavedId)}/pdf`);
         if (res.ok) {
             const blob = await res.blob();
             const url = window.URL.createObjectURL(blob);
@@ -682,7 +1242,7 @@ async function downloadPdfFromModal() {
 
 async function downloadXmlFromModal() {
     try {
-        const res = await fetch(`/api/documents/${currentSavedId}/ubl`);
+        const res = await fetch(`/api/documents/${encodeURIComponent(currentSavedId)}/ubl`);
         if (res.ok) {
             const blob = await res.blob();
             const url = window.URL.createObjectURL(blob);
@@ -705,7 +1265,7 @@ async function downloadXmlFromModal() {
 async function downloadXml() {
     if (!currentSavedId) { alert("Najprv musíte dokument uložiť."); return; }
     try {
-        const res = await fetch(`/api/documents/${currentSavedId}/ubl`);
+        const res = await fetch(`/api/documents/${encodeURIComponent(currentSavedId)}/ubl`);
         if (res.ok) {
             const blob = await res.blob();
             const url = window.URL.createObjectURL(blob);

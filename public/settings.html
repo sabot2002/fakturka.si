@@ -40,11 +40,19 @@
       .form-group input, .form-group select, .form-group textarea { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; font-family: inherit; }
       .form-row { display: flex; gap: 15px; }
       .form-row .form-group { flex: 1; }
+      .form-row.aligned-labels-row .form-group > label {
+        display: flex;
+        align-items: flex-end;
+        min-height: 2.5em;
+      }
+      @media (max-width: 560px) {
+        .form-row.document-colors-row { flex-wrap: wrap; }
+        .form-row.document-colors-row .form-group { min-width: 180px; }
+      }
       .years-group { display: flex; flex-wrap: wrap; gap: 15px; background: #eef2f5; padding: 15px; border-radius: 4px; border: 1px solid #dce4ec; margin-bottom: 20px; }
       .years-group label { display: flex; align-items: center; gap: 5px; cursor: pointer; font-weight: bold; color: #2c3e50; margin: 0; }
       .years-group input[type="checkbox"] { width: 18px; height: 18px; cursor: pointer; }
       
-      .company-selector-box { background: #eef2f5; padding: 15px; border-radius: 6px; margin-bottom: 25px; border: 1px solid #dce4ec; }
       .user-card { background: #f8f9fa; padding: 15px; border-radius: 6px; border: 1px solid #ddd; margin-bottom: 15px; }
       .user-card-header { display: flex; gap: 15px; align-items: center; margin-bottom: 10px; }
       .user-card-header span { font-weight: bold; color: #0056b3; min-width: 70px; }
@@ -54,12 +62,19 @@
       .checkbox-group { display: flex; align-items: center; gap: 10px; background: #fff3cd; padding: 15px; border-radius: 4px; border: 1px solid #ffeeba; margin-bottom: 20px; margin-top: 20px; }
       .checkbox-group input { width: 20px; height: 20px; cursor: pointer; margin: 0; }
       .checkbox-group label { margin-bottom: 0; cursor: pointer; color: #856404; font-weight: bold; }
+      .admin-only-settings:not(.admin-visible) { display: none; }
     </style>
   </head>
   <body>
     <div class="sticky-top">
       <div class="top-nav" id="mainTopNav">
         <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
+        <div class="global-company-switcher">
+          <label for="globalCompanySelect">Firma:</label>
+          <select id="globalCompanySelect" data-company-selector-managed="true" aria-label="Aktívna firma">
+            <option value="">-- Načítavam firmy... --</option>
+          </select>
+        </div>
         <div class="top-nav-links">
           <!-- Odkazy sa generujú dynamicky cez navbar.js -->
         </div>
@@ -71,33 +86,38 @@
     </div>
 
     <div class="content">
-      <div class="company-selector-box">
-        <label style="font-weight: bold; color: #2c3e50; margin-bottom: 10px; display: block;">Vyberte firmu pre úpravu špecifických nastavení:</label>
-        <select id="settingsCompanySelector" style="width: 100%; padding: 10px; border-radius: 4px; border: 1px solid #ccc; font-size: 16px;">
-          <option value="">-- Načítavam firmy... --</option>
-        </select>
-      </div>
-
       <form id="settingsForm">
         
+        <div class="form-group" style="background:#eef2f5; padding:15px; border-radius:6px; border:1px solid #dce4ec;">
+          <h3 style="margin:0 0 8px; color:#0056b3;">Moje predvolené zobrazenie dashboardu</h3>
+          <p style="margin:0 0 12px; color:#555;">Tieto voľby platia iba pre váš používateľský účet.</p>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="dashboardDefaultCompanyId">Východzia firma</label>
+              <select id="dashboardDefaultCompanyId" disabled>
+                <option value="">Použiť poslednú aktívnu firmu</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="dashboardDefaultTab">Východzia záložka</label>
+              <select id="dashboardDefaultTab" disabled></select>
+            </div>
+          </div>
+        </div>
+
         <!-- ============================================== -->
         <!-- NASTAVENIA PRE FIRMU -->
         <!-- ============================================== -->
         <h3 id="specificSettingsTitle" style="color: #0056b3; margin-top: 0;">Nastavenia pre firmu</h3>
 
         <div class="form-group">
-          <label>Názov XLSX súboru s položkami (napr. sklad_vertis.xlsx)</label>
+          <label>Názov XLSX súboru pre import/export cenníka (napr. sklad_vertis.xlsx)</label>
           <div style="display: flex; gap: 10px;">
             <input type="text" id="itemsFileName" value="sablona-sklad.xlsx" placeholder="sablona-sklad.xlsx" style="flex: 1;" />
             <button type="button" class="btn btn-secondary" style="margin-top:0; padding: 0 15px; background: #6c757d;" onclick="document.getElementById('importFileInput').click()">Import</button>
             <button type="button" class="btn btn-secondary" style="margin-top:0; padding: 0 15px; background: #17a2b8;" onclick="exportItems()">Export</button>
             <input type="file" id="importFileInput" style="display: none;" accept=".xlsx, .xls, .csv" onchange="importItems(this)">
           </div>
-        </div>
-
-        <div class="form-group">
-          <label>Hlavný užívateľ firmy (podpis na faktúre)</label>
-          <select id="mainUserId"></select>
         </div>
 
         <label style="font-weight: bold; color: #555; font-size: 14px; display: block; margin-bottom: 5px;">Zobrazovať dokumenty z rokov:</label>
@@ -225,12 +245,63 @@
           <div class="form-group" style="flex: 2;"><label>E-mail odosielateľa (From) - zobrazí sa zákazníkovi</label><input type="text" id="smtpFrom" placeholder="fakturace@vasa-firma.sk" /></div>
         </div>
 
+        <h4 style="margin-top: 20px; color: #0056b3; border-bottom: 1px solid #eee; padding-bottom: 5px;">SMTP konta účtovníka (alternatívne odosielanie)</h4>
+        <p>Po vyplnení údajov bude možné v okne odoslania zvoliť odoslanie z e-mailu účtovníka.</p>
+        <div class="form-row">
+          <div class="form-group"><label>SMTP server účtovníka</label><input type="text" id="accountantSmtpHost" placeholder="smtp.gmail.com" /></div>
+          <div class="form-group"><label>Port</label><input type="number" id="accountantSmtpPort" placeholder="465" /></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label>Prihlasovacie meno (e-mail účtovníka)</label><input type="text" id="accountantSmtpUser" placeholder="uctovnik@example.com" /></div>
+          <div class="form-group"><label>Heslo (alebo App Password)</label><input type="password" id="accountantSmtpPass" placeholder="Heslo účtovníka" /></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group" style="flex: 2;"><label>E-mail odosielateľa (From)</label><input type="text" id="accountantSmtpFrom" placeholder="uctovnik@example.com" /></div>
+        </div>
+
+        <h4 style="margin-top: 20px; color: #0056b3; border-bottom: 1px solid #eee; padding-bottom: 5px;">IMAP (archivácia prijatých dokladov)</h4>
+        <p>Pošta sa iba číta; správy sa neoznačia ako prečítané ani sa nemažú. Prílohy sa archivujú lokálne pre túto firmu.</p>
+        <p>IMAP schránka musí dostať kópiu dokladov. Ak ich posielate priamo na unikátnu adresu Fakturuj.si, nastavte v pošte aj kópiu alebo preposlanie do tejto schránky; Fakturuj.si neposkytuje cez API všeobecné stiahnutie pôvodnej emailovej prílohy.</p>
+        <div class="checkbox-group" style="background:#e8f4ff; border-color:#b8daff;">
+          <input type="checkbox" id="imapEnabled" />
+          <label for="imapEnabled">Archivovať prílohy z vlastnej IMAP schránky</label>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label for="imapHost">IMAP server</label><input type="text" id="imapHost" placeholder="imap.example.sk" autocomplete="off" /></div>
+          <div class="form-group"><label for="imapEncryption">Šifrovanie</label>
+            <select id="imapEncryption">
+              <option value="TLS">TLS / SSL (zvyčajne port 993)</option>
+              <option value="STARTTLS">STARTTLS (zvyčajne port 143)</option>
+            </select>
+          </div>
+          <div class="form-group"><label for="imapPort">Port</label><input type="number" id="imapPort" min="1" max="65535" placeholder="993" /></div>
+        </div>
+        <div class="form-row">
+          <div class="form-group"><label for="imapUser">Prihlasovacie meno</label><input type="text" id="imapUser" autocomplete="off" /></div>
+          <div class="form-group"><label for="imapPass">Heslo alebo App Password</label><input type="password" id="imapPass" autocomplete="new-password" /></div>
+        </div>
+        <button type="button" id="testImapBtn" class="btn btn-secondary" style="width:auto; margin-top:0; background:#6c757d;">Otestovať IMAP (po uložení)</button>
+
         <!-- NOVÉ: Presunuté sem pre perCompany -->
         <div class="checkbox-group" style="background:#fff3cd; border-color:#ffeeba;">
           <input type="checkbox" id="testMode" />
           <label for="testMode">Testovací režim bez posielania cez API</label>
         </div>
-        <div class="checkbox-group" style="background:#e2e3e5; border-color:#d6d8db; margin-top:-10px;">
+        <div class="checkbox-group" style="background:#e8f4ff; border-color:#b8daff;">
+          <input type="checkbox" id="useFakturujApi" />
+          <label for="useFakturujApi">Používať pre túto firmu API Fakturuj.si</label>
+        </div>
+        <p id="fakturujApiModeHelp" style="font-size:13px; color:#555; margin-top:-12px;">
+          Pri vypnutom API sa doklady ukladajú iba lokálne a používajú lokálne číslovanie.
+        </p>
+        <div class="checkbox-group" style="background:#fff8e1; border-color:#ffe08a;">
+          <input type="checkbox" id="autoIssueAdvancePaymentTaxDocument" />
+          <label for="autoIssueAdvancePaymentTaxDocument">Automaticky vystaviť DDP pri každej zaevidovanej úhrade zálohovej faktúry</label>
+        </div>
+        <p id="advancePaymentTaxDocumentHelp" style="font-size:13px; color:#555; margin-top:-10px;">
+          Ak je voľba vypnutá, platiteľ DPH vystaví DDP ručne z detailu zálohovej faktúry. Neplatiteľom DPH sa DDP nevystavuje.
+        </p>
+        <div class="checkbox-group admin-only-settings" data-admin-only style="background:#e2e3e5; border-color:#d6d8db; margin-top:-10px;">
           <input type="checkbox" id="noPeppolSend" data-locked="true" />
           <label for="noPeppolSend">Neodosielať na Finančnú správu (Iba Admin)</label>
         </div>
@@ -238,29 +309,32 @@
         <!-- ============================================== -->
         <!-- GLOBÁLNE NASTAVENIA -->
         <!-- ============================================== -->
-        <h3>Globálne nastavenia</h3>
-        
-        <div class="form-row">
-          <div class="form-group"><label>Farba horného panela</label><input type="color" id="topBarColor" value="#2c3e50" style="height: 45px; padding: 5px" /></div>
-          <div class="form-group"><label>Automatické odhlásenie Administrátora (s)</label><input type="number" id="adminTimeout" value="60" /></div>
-        </div>
+        <div class="admin-only-settings" data-admin-only>
+          <h3>Globálne nastavenia</h3>
+          <div class="form-row">
+            <div class="form-group"><label>Farba horného panela</label><input type="color" id="topBarColor" value="#2c3e50" style="height: 45px; padding: 5px" /></div>
+            <div class="form-group" id="adminTimeoutGroup" style="display:none;"><label for="adminTimeoutMinutes">Platnosť odomknutia Administrátora (minúty)</label><input type="number" id="adminTimeoutMinutes" min="1" max="1440" step="1" value="5" /><small>Po uplynutí času od UNLOCK sa administrátorský režim automaticky zamkne.</small></div>
+          </div>
 
-        <h3>Farby čísel dokumentov</h3>
-        <div class="form-row">
-          <div class="form-group"><label>Farba CP (Cenová ponuka)</label><input type="color" id="docColorCP" value="#28a745" style="height: 45px; padding: 5px" /></div>
-          <div class="form-group"><label>Farba ZP (Zálohová faktúra)</label><input type="color" id="docColorZP" value="#0056b3" style="height: 45px; padding: 5px" /></div>
-          <div class="form-group"><label>Farba PP (Vyúčtovacia faktúra)</label><input type="color" id="docColorPP" value="#dc3545" style="height: 45px; padding: 5px" /></div>
+          <h3>Farby čísel dokumentov</h3>
+          <div class="form-row aligned-labels-row document-colors-row">
+            <div class="form-group"><label>Farba CP (Cenová ponuka)</label><input type="color" id="docColorCP" value="#28a745" style="height: 45px; padding: 5px" /></div>
+            <div class="form-group"><label>Farba ZP (Zálohová faktúra)</label><input type="color" id="docColorZP" value="#0056b3" style="height: 45px; padding: 5px" /></div>
+            <div class="form-group"><label>Farba PP (Vyúčtovacia faktúra)</label><input type="color" id="docColorPP" value="#dc3545" style="height: 45px; padding: 5px" /></div>
+          </div>
         </div>
         
-        <h3>Synchronizácia s Fakturuj.si</h3>
-        <div style="background: #eef2f5; padding: 15px; border-radius: 6px; border: 1px solid #dce4ec; margin-bottom: 20px;">
-            <p style="margin-top: 0; color: #555; font-size: 14px;">
-                Týmto odošlete vašich zákazníkov a položky z XLSX skladu do Fakturuj.si. 
-                <strong>Uistite sa, že máte vypnutý Testovací režim, inak sa nič neodošle.</strong>
-            </p>
-            <div style="display: flex; gap: 10px;">
-                <button type="button" id="syncClientsBtn" class="btn" style="width: auto; margin-top: 0; background: #17a2b8;" onclick="syncToFakturuj('clients')">Synchronizovať kontakty</button>
-                <button type="button" id="syncItemsBtn" class="btn" style="width: auto; margin-top: 0; background: #28a745;" onclick="syncToFakturuj('items')">Synchronizovať cenník (XLSX)</button>
+        <div class="admin-only-settings" data-admin-only>
+          <h3>Synchronizácia s Fakturuj.si</h3>
+          <div style="background: #eef2f5; padding: 15px; border-radius: 6px; border: 1px solid #dce4ec; margin-bottom: 20px;">
+              <p style="margin-top: 0; color: #555; font-size: 14px;">
+                  Týmto odošlete vašich zákazníkov a položky z XLSX skladu do Fakturuj.si.
+                  <strong>Uistite sa, že máte vypnutý Testovací režim, inak sa nič neodošle.</strong>
+              </p>
+              <div style="display: flex; gap: 10px;">
+                  <button type="button" id="syncClientsBtn" class="btn" style="width: auto; margin-top: 0; background: #17a2b8;" onclick="syncToFakturuj('clients')">Synchronizovať kontakty</button>
+                  <button type="button" id="syncItemsBtn" class="btn" style="width: auto; margin-top: 0; background: #28a745;" onclick="syncToFakturuj('items')">Synchronizovať cenník (XLSX)</button>
+              </div>
             </div>
         </div>
 
@@ -269,13 +343,22 @@
             <button type="button" class="btn" style="background: #6c757d;" onclick="document.getElementById('importSettingsFile').click()">📤 Importovať nastavenia firmy</button>
             <input type="file" id="importSettingsFile" style="display: none;" accept=".json" onchange="importCompanySettings(this)">
         </div>
-        <h3>Používatelia (USER_1, USER_2...)</h3>
-        <div id="usersContainer"></div>
+        <div class="admin-only-settings" data-admin-only>
+          <h3>Používatelia (USER_1, USER_2...)</h3>
+          <div id="usersContainer"></div>
+        </div>
+
+        <div id="deleteAllDocumentsSection" style="display:none; margin: 24px 0; padding: 18px; border: 1px solid #dc3545; border-radius: 6px; background: #fff5f5;">
+          <h3 style="margin-top: 0; color: #b02a37;">Nebezpečná zóna</h3>
+          <p>Trvalo odstráni všetky uložené dokumenty z tejto aplikácie (MariaDB a XML súbory) a vynuluje lokálne číselné rady tejto firmy. Vo Fakturuj.si zostanú nezmenené. Rozpracované koncepty uložené v prehliadačoch sa týmto nevymažú.</p>
+          <button type="button" id="deleteAllDocumentsBtn" class="btn" style="width:auto; margin-top:0; background:#dc3545;" onclick="deleteAllDocuments()">Zmazať všetky dokumenty</button>
+        </div>
 
         <button type="submit" class="btn btn-submit">Uložiť všetky nastavenia</button>
       </form>
     </div>
 
+    <script src="/dashboardPreferences.js"></script>
     <script src="/navbar.js"></script>
     <script>
       let globalSettings = {};
@@ -283,6 +366,66 @@
       let availableUserKeys = [];
       let availableYears = [];
       let tempUserLogos = {};
+      let isAdminUser = false;
+      let isAdminUnlocked = false;
+      let currentUserKey = "";
+
+      function updateAdminSettingsUi() {
+        const hasAdminAccess = isAdminUser || isAdminUnlocked;
+        const noPeppolSend = document.getElementById("noPeppolSend");
+        const deleteAllDocumentsSection = document.getElementById("deleteAllDocumentsSection");
+        const adminTimeoutGroup = document.getElementById("adminTimeoutGroup");
+        const adminTimeout = document.getElementById("adminTimeoutMinutes");
+        document.querySelectorAll("[data-admin-only]").forEach((section) => {
+          section.classList.toggle("admin-visible", hasAdminAccess);
+        });
+        if (noPeppolSend) noPeppolSend.setAttribute("data-locked", hasAdminAccess ? "false" : "true");
+        if (deleteAllDocumentsSection) {
+          deleteAllDocumentsSection.style.display = hasAdminAccess ? "block" : "none";
+        }
+        if (adminTimeoutGroup) adminTimeoutGroup.style.display = hasAdminAccess ? "block" : "none";
+        if (adminTimeout) adminTimeout.disabled = !hasAdminAccess;
+        document.querySelectorAll(".user-company-access").forEach((section) => {
+          section.style.display = hasAdminAccess ? "block" : "none";
+        });
+      }
+
+      function populateDashboardPreferenceControls(companies) {
+        const companySelect = document.getElementById("dashboardDefaultCompanyId");
+        const tabSelect = document.getElementById("dashboardDefaultTab");
+        const preferences = globalSettings.users?.[currentUserKey] || {};
+        const assignedCompanyIds = new Set((preferences.allowedCompanyIds || []).map(String));
+        const preferenceCompanies = !isAdminUser && isAdminUnlocked
+          ? companies.filter((company) => assignedCompanyIds.has(String(company.id)))
+          : companies;
+        companySelect.replaceChildren(new Option("Použiť poslednú aktívnu firmu", ""));
+        preferenceCompanies.forEach((company) => {
+          companySelect.add(new Option(company.name, String(company.id)));
+        });
+        const defaultCompanyId = String(preferences.dashboardDefaultCompanyId || "");
+        companySelect.value = preferenceCompanies.some((company) => String(company.id) === defaultCompanyId)
+          ? defaultCompanyId
+          : "";
+        tabSelect.replaceChildren(...window.dashboardTabs.map((tab) => new Option(tab.label, tab.id)));
+        tabSelect.value = window.dashboardTabs.some((tab) => tab.id === preferences.dashboardDefaultTab)
+          ? preferences.dashboardDefaultTab
+          : "all";
+        companySelect.disabled = !currentUserKey;
+        tabSelect.disabled = !currentUserKey;
+      }
+
+      window.addEventListener("global-admin-mode-change", (event) => {
+        isAdminUnlocked = Boolean(event.detail?.unlocked);
+        updateAdminSettingsUi();
+        if (!isAdminUser && !isAdminUnlocked) {
+          clearAdminOnlyData();
+          document.getElementById("globalCompanySelect").replaceChildren(
+            new Option("Načítavam firmy...", ""),
+          );
+          loadCompanySpecificSettings("");
+        }
+        refreshCompanyAssignments();
+      });
 
       window.onload = () => {
         Promise.all([
@@ -296,33 +439,89 @@
           availableUserKeys = userKeys;
           availableYears = years;
 
-          const settingsSelector = document.getElementById("settingsCompanySelector");
-          companies.forEach((c) => { settingsSelector.innerHTML += `<option value="${c.id}">${c.name}</option>`; });
+          const settingsSelector = document.getElementById("globalCompanySelect");
+          settingsSelector.replaceChildren(new Option(
+            companies.length ? "-- Vyberte firmu --" : "Nie je priradená žiadna firma",
+            "",
+          ));
+          companies.forEach((company) => {
+            settingsSelector.add(new Option(company.name, String(company.id)));
+          });
 
           document.getElementById("topBarColor").value = settings.topBarColor || "#2c3e50";
-          document.getElementById("adminTimeout").value = settings.adminTimeout || 60;
+          document.getElementById("adminTimeoutMinutes").value = settings.adminTimeoutMinutes || 5;
           document.getElementById("docColorCP").value = settings.docColorCP || "#28a745";
           document.getElementById("docColorZP").value = settings.docColorZP || "#0056b3";
           document.getElementById("docColorPP").value = settings.docColorPP || "#dc3545";
 
           fetch("/api/auth/status").then(res => res.json()).then(authData => {
-              if (authData.loggedIn && authData.user && authData.user.isAdmin) {
-                  document.getElementById("noPeppolSend").setAttribute("data-locked", "false");
-              } else if (sessionStorage.getItem("adminPwd")) {
-                  document.getElementById("noPeppolSend").setAttribute("data-locked", "false");
-              }
+              isAdminUser = Boolean(authData.loggedIn && authData.user?.isAdmin);
+              currentUserKey = authData.user?.key || "";
+              isAdminUnlocked = Boolean(
+                authData.adminUnlockedUntil && authData.adminUnlockedUntil > Date.now(),
+              );
+              populateDashboardPreferenceControls(companies);
+              updateAdminSettingsUi();
           });
 
           if (settings.topBarColor) document.getElementById("mainTopNav").style.backgroundColor = settings.topBarColor;
 
-          const usersContainer = document.getElementById("usersContainer");
-          if (availableUserKeys.length === 0) {
-            usersContainer.innerHTML = "<p>V .env súbore nie sú definovaní žiadni používatelia.</p>";
-          } else {
-            availableUserKeys.forEach((key) => {
-              const uSet = settings.users && settings.users[key] ? settings.users[key] : { name: "", nickname: "", contactPerson: "", phone: "", email: "", useCustomLogo: false, customLogoBase64: "" };
-              tempUserLogos[key] = uSet.customLogoBase64 || "";
-              usersContainer.innerHTML += `
+          renderUserCards();
+
+          if (companies.length > 0) {
+            const isAvailable = (id) => companies.some((company) => String(company.id) === String(id));
+            const activeCompanyId = [
+              localStorage.getItem("activeCompanyId"),
+              settings.defaultCompanyId,
+              settings.activeCompanyId,
+            ].find((id) => id && isAvailable(id)) || String(companies[0].id);
+            settingsSelector.value = activeCompanyId;
+            localStorage.setItem("activeCompanyId", activeCompanyId);
+            loadCompanySpecificSettings(activeCompanyId);
+          }
+        });
+      };
+
+      function clearAdminOnlyData() {
+        const currentUserSettings = currentUserKey && globalSettings.users?.[currentUserKey]
+          ? { ...globalSettings.users[currentUserKey] }
+          : null;
+        if (currentUserSettings) delete currentUserSettings.allowedCompanyIds;
+        globalSettings = {
+          ...globalSettings,
+          defaultCompanyId: "",
+          activeCompanyId: "",
+          perCompany: {},
+          fakturujApiAvailability: {},
+          users: currentUserSettings ? { [currentUserKey]: currentUserSettings } : {},
+        };
+        delete globalSettings.adminTimeoutMinutes;
+        delete globalSettings.docColorCP;
+        delete globalSettings.docColorZP;
+        delete globalSettings.docColorPP;
+        ["adminTimeoutMinutes", "docColorCP", "docColorZP", "docColorPP"].forEach((id) => {
+          const input = document.getElementById(id);
+          input.value = input.defaultValue;
+        });
+        document.getElementById("noPeppolSend").checked = false;
+        allCompanies = [];
+        availableUserKeys = currentUserKey ? [currentUserKey] : [];
+        tempUserLogos = {};
+        renderUserCards();
+      }
+
+      function renderUserCards() {
+        const usersContainer = document.getElementById("usersContainer");
+        usersContainer.innerHTML = "";
+        if (availableUserKeys.length === 0) {
+          usersContainer.innerHTML = "<p>V .env súbore nie sú definovaní žiadni používatelia.</p>";
+          return;
+        }
+
+        availableUserKeys.forEach((key) => {
+          const uSet = globalSettings.users?.[key] || { name: "", nickname: "", contactPerson: "", phone: "", email: "", useCustomLogo: false, customLogoBase64: "" };
+          tempUserLogos[key] = uSet.customLogoBase64 || "";
+          usersContainer.innerHTML += `
                 <div class="user-card">
                   <div class="user-card-header">
                     <span>${key}</span>
@@ -345,17 +544,82 @@
                     </div>
                     <div><img id="userLogoPreview_${key}" src="${uSet.customLogoBase64 || ''}" style="${uSet.customLogoBase64 ? 'display:block;' : 'display:none;'}"></div>
                   </div>
+                  <div class="user-company-access" style="display:none; margin-top:12px;">
+                    <strong>Firmy, ku ktorým má používateľ prístup</strong>
+                    <div class="user-company-access-options" data-user-key="${key}" style="display:flex; flex-wrap:wrap; gap:12px; margin-top:8px;"></div>
+                  </div>
                 </div>
               `;
-            });
-          }
-
-          if (companies.length > 0) {
-            settingsSelector.value = companies[0].id;
-            loadCompanySpecificSettings(companies[0].id);
-          }
         });
-      };
+        renderCompanyAssignments();
+      }
+
+      function renderCompanyAssignments() {
+        document.querySelectorAll(".user-company-access-options").forEach((container) => {
+          const userKey = container.dataset.userKey;
+          const assignedIds = new Set(
+            (globalSettings.users?.[userKey]?.allowedCompanyIds || []).map(String),
+          );
+          container.innerHTML = allCompanies.map((company) => `
+            <label style="display:flex; align-items:center; gap:5px; font-weight:normal; margin:0;">
+              <input type="checkbox" class="user-company-access-checkbox" data-user-key="${escapeHtml(userKey)}" value="${escapeHtml(company.id)}" ${assignedIds.has(String(company.id)) ? "checked" : ""}>
+              ${escapeHtml(company.name)}
+            </label>
+          `).join("");
+        });
+      }
+
+      function escapeHtml(value) {
+        return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[character]);
+      }
+
+      async function refreshCompanyAssignments() {
+        try {
+          const [companiesResponse, settingsResponse, usersResponse] = await Promise.all([
+            fetch("/api/companies"),
+            fetch("/api/settings"),
+            fetch("/api/system/users"),
+          ]);
+          if (!companiesResponse.ok || !settingsResponse.ok || !usersResponse.ok) return;
+          const [companies, settings, userKeys] = await Promise.all([
+            companiesResponse.json(),
+            settingsResponse.json(),
+            usersResponse.json(),
+          ]);
+          if (!Array.isArray(companies) || !Array.isArray(userKeys)) return;
+          allCompanies = companies;
+          availableUserKeys = userKeys;
+          globalSettings = settings;
+          populateDashboardPreferenceControls(companies);
+          const selector = document.getElementById("globalCompanySelect");
+          const selectedCompanyId = selector.value;
+          selector.replaceChildren(new Option(
+            companies.length ? "-- Vyberte firmu --" : "Nie je priradená žiadna firma",
+            "",
+          ));
+          companies.forEach((company) => selector.add(new Option(company.name, String(company.id))));
+          if (companies.some((company) => String(company.id) === selectedCompanyId)) {
+            selector.value = selectedCompanyId;
+          } else if (companies.length) {
+            selector.value = String(companies[0].id);
+            loadCompanySpecificSettings(selector.value);
+          } else {
+            selector.value = "";
+            loadCompanySpecificSettings("");
+          }
+          tempUserLogos = {};
+          renderUserCards();
+          updateAdminSettingsUi();
+        } catch (error) {
+          console.error("Nepodarilo sa obnoviť priradenia firiem", error);
+        }
+      }
 
       function handleUserLogoUpload(event, key) {
         const file = event.target.files[0];
@@ -376,21 +640,26 @@
         document.getElementById("specificSettingsTitle").textContent = comp ? `Nastavenia pre firmu: ${comp.name}` : "Nastavenia pre firmu";
 
         const cSet = globalSettings.perCompany && globalSettings.perCompany[companyId] ? globalSettings.perCompany[companyId] : {};
+        const apiAvailable = globalSettings.fakturujApiAvailability?.[String(companyId)] === true;
+        const useFakturujApi = document.getElementById("useFakturujApi");
+        useFakturujApi.checked = apiAvailable && cSet.useFakturujApi !== false;
+        useFakturujApi.disabled = !apiAvailable;
+        document.getElementById("fakturujApiModeHelp").textContent = apiAvailable
+          ? "Pri vypnutom API sa doklady ukladajú iba lokálne a používajú lokálne číslovanie."
+          : "Pre túto firmu nie sú nakonfigurované API údaje. Doklady sa budú ukladať iba lokálne.";
 
         document.getElementById("itemsFileName").value = cSet.itemsFileName || "sablona-sklad.xlsx";
         
         document.getElementById("testMode").checked = cSet.testMode !== false;
+        const autoIssueTaxDocument = document.getElementById("autoIssueAdvancePaymentTaxDocument");
+        const isVatPayer = comp?.vatPayerType === "VAT_PAYER";
+        autoIssueTaxDocument.checked = isVatPayer && cSet.autoIssueAdvancePaymentTaxDocument === true;
+        autoIssueTaxDocument.disabled = !isVatPayer;
+        document.getElementById("advancePaymentTaxDocumentHelp").textContent = isVatPayer
+          ? "Ak je voľba zapnutá, DDP sa vytvorí automaticky pri každej lokálne zaevidovanej úhrade. Ak je vypnutá, DDP vystavíte ručne z detailu zálohovej faktúry, najneskôr do 15 dní od prijatia platby."
+          : "DDP k prijatej platbe môže vystaviť iba firma označená ako platiteľ DPH. Neplatiteľovi sa platba zaeviduje bez DDP.";
         document.getElementById("noPeppolSend").checked = cSet.noPeppolSend === true;
 
-        const mainUserSelect = document.getElementById("mainUserId");
-        mainUserSelect.innerHTML = '<option value="">-- Žiadny (použije sa aktuálne prihlásený) --</option>';
-        availableUserKeys.forEach(key => {
-            const uSet = globalSettings.users && globalSettings.users[key] ? globalSettings.users[key] : {};
-            const displayName = uSet.name ? `${uSet.name} (${key})` : key;
-            const isSelected = cSet.mainUserId === key ? "selected" : "";
-            mainUserSelect.innerHTML += `<option value="${key}" ${isSelected}>${displayName}</option>`;
-        });
-        
         let visibleYears = cSet.visibleYears || [new Date().getFullYear().toString()];
         let yearsHtml = "";
         availableYears.forEach(y => {
@@ -413,6 +682,17 @@
         document.getElementById("smtpUser").value = cSet.smtpUser || "";
         document.getElementById("smtpPass").value = cSet.smtpPass || "";
         document.getElementById("smtpFrom").value = cSet.smtpFrom || "";
+        document.getElementById("accountantSmtpHost").value = cSet.accountantSmtpHost || "";
+        document.getElementById("accountantSmtpPort").value = cSet.accountantSmtpPort || "465";
+        document.getElementById("accountantSmtpUser").value = cSet.accountantSmtpUser || "";
+        document.getElementById("accountantSmtpPass").value = cSet.accountantSmtpPass || "";
+        document.getElementById("accountantSmtpFrom").value = cSet.accountantSmtpFrom || "";
+        document.getElementById("imapEnabled").checked = cSet.imapEnabled === true;
+        document.getElementById("imapHost").value = cSet.imapHost || "";
+        document.getElementById("imapEncryption").value = cSet.imapEncryption || "TLS";
+        document.getElementById("imapPort").value = cSet.imapPort || (cSet.imapEncryption === "STARTTLS" ? "143" : "993");
+        document.getElementById("imapUser").value = cSet.imapUser || "";
+        document.getElementById("imapPass").value = cSet.imapPass || "";
         // Načítanie číslovania
         document.getElementById("numPrefix_cp").value = cSet.numbering_cp?.prefix || "CP";
         document.getElementById("numFormat_cp").value = cSet.numbering_cp?.format || "YYCCCC";
@@ -430,47 +710,75 @@
         document.getElementById("numFormat_obj").value = cSet.numbering_obj?.format || "YYCCCC";
       }
 
-      document.getElementById("settingsCompanySelector").addEventListener("change", (e) => {
+      document.getElementById("globalCompanySelect").addEventListener("change", (e) => {
           loadCompanySpecificSettings(e.target.value);
+      });
+
+      document.getElementById("imapEncryption").addEventListener("change", (event) => {
+          const port = document.getElementById("imapPort");
+          if (!port.value || port.value === "993" || port.value === "143") {
+              port.value = event.target.value === "STARTTLS" ? "143" : "993";
+          }
+      });
+
+      document.getElementById("testImapBtn").addEventListener("click", async () => {
+          const companyId = document.getElementById("globalCompanySelect").value;
+          if (!companyId) return alert("Najprv vyberte firmu.");
+          const button = document.getElementById("testImapBtn");
+          button.disabled = true;
+          try {
+              const response = await fetch("/api/expenses/imap-test", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ companyId }),
+              });
+              const data = await response.json();
+              if (!response.ok) throw new Error(data.error || "IMAP pripojenie sa nepodarilo.");
+              alert(data.message || "IMAP pripojenie je funkčné.");
+          } catch (error) {
+              alert(`IMAP pripojenie sa nepodarilo: ${error.message}`);
+          } finally {
+              button.disabled = false;
+          }
       });
 
       document.getElementById("noPeppolSend").addEventListener("click", async function(e) {
           if (this.getAttribute("data-locked") === "true") {
               e.preventDefault();
-              const pwd = prompt("Pre zmenu tohto nastavenia zadajte ADMINISTRÁTORSKÉ heslo:");
-              if (!pwd) return;
+              const credentials = await requestAdminCredentials();
+              if (!credentials) return;
               try {
-                  const res = await fetch("/api/auth/verify-admin", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({password: pwd}) });
+                  const res = await fetch("/api/auth/verify-admin", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify(credentials),
+                  });
                   const data = await res.json();
                   if (data.success) {
                       this.setAttribute("data-locked", "false");
                       this.checked = !this.checked;
-                      sessionStorage.setItem("adminPwd", pwd);
-                  } else { alert("Nesprávne administrátorské heslo."); }
+                      window.setGlobalAdminMode(true, data.expiresAt);
+                  } else { alert(data.message || "Nesprávne administrátorské prihlasovacie meno alebo heslo."); }
               } catch (err) { alert("Chyba overenia."); }
           }
       });
 
       document.getElementById("settingsForm").addEventListener("submit", (e) => {
           e.preventDefault();
-          const selectedCompanyId = document.getElementById("settingsCompanySelector").value;
+          const selectedCompanyId = document.getElementById("globalCompanySelect").value;
           if (!selectedCompanyId) return alert("Najprv vyberte firmu.");
 
           globalSettings.topBarColor = document.getElementById("topBarColor").value;
-          globalSettings.adminTimeout = parseInt(document.getElementById("adminTimeout").value) || 60;
+          globalSettings.adminTimeoutMinutes = parseInt(document.getElementById("adminTimeoutMinutes").value, 10) || 5;
           globalSettings.docColorCP = document.getElementById("docColorCP").value;
           globalSettings.docColorZP = document.getElementById("docColorZP").value;
           globalSettings.docColorPP = document.getElementById("docColorPP").value;
           
-          const adminPwd = sessionStorage.getItem("adminPwd");
-          if (adminPwd) globalSettings.adminPassword = adminPwd;
-
           const selectedYears = Array.from(document.querySelectorAll(".year-cb:checked")).map(cb => cb.value);
 
           if (!globalSettings.perCompany) globalSettings.perCompany = {};
           globalSettings.perCompany[selectedCompanyId] = {
             itemsFileName: document.getElementById("itemsFileName").value,
-            mainUserId: document.getElementById("mainUserId").value,
             visibleYears: selectedYears,
             cpPaymentMethod: document.getElementById("cpPaymentMethod").value,
             cpValidityDays: parseInt(document.getElementById("cpValidityDays").value) || 15,
@@ -481,6 +789,8 @@
             constantSymbol: document.getElementById("constantSymbol").value,
             invoiceFooterText: document.getElementById("invoiceFooterText").value,
             testMode: document.getElementById("testMode").checked,
+            useFakturujApi: document.getElementById("useFakturujApi").checked,
+            autoIssueAdvancePaymentTaxDocument: document.getElementById("autoIssueAdvancePaymentTaxDocument").checked,
             noPeppolSend: document.getElementById("noPeppolSend").checked, // <-- ČIARKA
             // NOVÉ: Uloženie SMTP
             smtpHost: document.getElementById("smtpHost").value,
@@ -488,6 +798,17 @@
             smtpUser: document.getElementById("smtpUser").value,
             smtpPass: document.getElementById("smtpPass").value,
             smtpFrom: document.getElementById("smtpFrom").value, // <-- ČIARKA
+            accountantSmtpHost: document.getElementById("accountantSmtpHost").value,
+            accountantSmtpPort: document.getElementById("accountantSmtpPort").value,
+            accountantSmtpUser: document.getElementById("accountantSmtpUser").value,
+            accountantSmtpPass: document.getElementById("accountantSmtpPass").value,
+            accountantSmtpFrom: document.getElementById("accountantSmtpFrom").value,
+            imapEnabled: document.getElementById("imapEnabled").checked,
+            imapHost: document.getElementById("imapHost").value.trim(),
+            imapEncryption: document.getElementById("imapEncryption").value,
+            imapPort: document.getElementById("imapPort").value,
+            imapUser: document.getElementById("imapUser").value.trim(),
+            imapPass: document.getElementById("imapPass").value,
             numbering_cp: { prefix: document.getElementById("numPrefix_cp").value, format: document.getElementById("numFormat_cp").value },
             numbering_zp: { prefix: document.getElementById("numPrefix_zp").value, format: document.getElementById("numFormat_zp").value },
             numbering_pp: { prefix: document.getElementById("numPrefix_pp").value, format: document.getElementById("numFormat_pp").value },
@@ -499,27 +820,52 @@
 
           if (!globalSettings.users) globalSettings.users = {};
           availableUserKeys.forEach((key) => {
-            globalSettings.users[key] = {
+            const userSettings = {
+              ...(globalSettings.users[key] || {}),
               name: document.getElementById(`userName_${key}`).value,
               nickname: document.getElementById(`userNick_${key}`).value,
               contactPerson: document.getElementById(`userContact_${key}`).value,
               phone: document.getElementById(`userPhone_${key}`).value,
               email: document.getElementById(`userEmail_${key}`).value,
               useCustomLogo: document.getElementById(`useUserLogo_${key}`).checked,
-              customLogoBase64: tempUserLogos[key] || ""
+              customLogoBase64: tempUserLogos[key] || "",
+            };
+            if (isAdminUser || isAdminUnlocked) {
+              userSettings.allowedCompanyIds = Array.from(
+                document.querySelectorAll(`.user-company-access-checkbox[data-user-key="${key}"]:checked`),
+              ).map((checkbox) => checkbox.value);
+            }
+            globalSettings.users[key] = {
+              ...userSettings,
             };
           });
+          if (currentUserKey) {
+            globalSettings.users[currentUserKey] = {
+              ...(globalSettings.users[currentUserKey] || {}),
+              dashboardDefaultCompanyId: document.getElementById("dashboardDefaultCompanyId").value,
+              dashboardDefaultTab: document.getElementById("dashboardDefaultTab").value,
+            };
+          }
 
-          fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(globalSettings) })
-          .then((res) => res.json()).then((data) => {
-              if (data.success) { alert("Nastavenia boli uložené!"); window.location.reload(); }
-              else { alert("Chyba: " + data.error); }
-          });
+          fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...globalSettings, companyId: selectedCompanyId }) })
+          .then(async (res) => ({ ok: res.ok, data: await res.json() }))
+          .then(({ ok, data }) => {
+              if (ok && data.success) { alert("Nastavenia boli uložené!"); window.location.reload(); }
+              else { alert("Chyba: " + (data.error || "Nastavenia sa nepodarilo uložiť.")); }
+          })
+          .catch((error) => alert(`Nastavenia sa nepodarilo uložiť: ${error.message}`));
       });
       
   async function syncToFakturuj(type) {
-  const selectedCompanyId = document.getElementById("settingsCompanySelector").value;
+  if (!isAdminUser && !isAdminUnlocked) {
+  return alert("Synchronizáciu s Fakturuj.si môže vykonať iba Administrátor.");
+  }
+  const selectedCompanyId = document.getElementById("globalCompanySelect").value;
   if (!selectedCompanyId) return alert("Najprv vyberte firmu.");
+  if (globalSettings.fakturujApiAvailability?.[String(selectedCompanyId)] !== true
+      || !document.getElementById("useFakturujApi").checked) {
+      return alert("Pre synchronizáciu zapnite API Fakturuj.si a uložte nastavenia.");
+  }
   
   const btn = document.getElementById(type === 'clients' ? 'syncClientsBtn' : 'syncItemsBtn');
   const originalText = btn.innerHTML;
@@ -554,7 +900,9 @@
       function exportItems() {
         const fileName = document.getElementById("itemsFileName").value;
         if (!fileName) return alert("Zadajte názov súboru (napr. sablona-sklad.xlsx).");
-        window.location.href = `/api/items/download?fileName=${encodeURIComponent(fileName)}`;
+        const companyId = document.getElementById("globalCompanySelect").value;
+        if (!companyId) return alert("Najprv vyberte firmu.");
+        window.location.href = `/api/items/download?companyId=${encodeURIComponent(companyId)}&fileName=${encodeURIComponent(fileName)}`;
       }
 
       async function importItems(inputElement) {
@@ -566,6 +914,13 @@
         const formData = new FormData();
         formData.append('file', file);
         formData.append('fileName', fileName);
+        const companyId = document.getElementById("globalCompanySelect").value;
+        if (!companyId) {
+            alert("Najprv vyberte firmu.");
+            inputElement.value = "";
+            return;
+        }
+        formData.append('companyId', companyId);
         try {
             const res = await fetch('/api/items/upload', { method: 'POST', body: formData });
             const data = await res.json();
@@ -576,7 +931,7 @@
       }
 
             function exportCompanySettings() {
-          const compId = document.getElementById("settingsCompanySelector").value;
+          const compId = document.getElementById("globalCompanySelect").value;
           if (!compId) return alert("Najprv vyberte firmu.");
           
           const cSet = globalSettings.perCompany[compId] || {};
@@ -594,7 +949,7 @@
           reader.onload = function(e) {
               try {
                   const importedSettings = JSON.parse(e.target.result);
-                  const compId = document.getElementById("settingsCompanySelector").value;
+                  const compId = document.getElementById("globalCompanySelect").value;
                   if (!compId) return alert("Najprv vyberte firmu.");
                   
                   if (!globalSettings.perCompany) globalSettings.perCompany = {};
@@ -609,6 +964,50 @@
           };
           reader.readAsText(file);
           input.value = "";
+      }
+
+      async function deleteAllDocuments() {
+          const companySelector = document.getElementById("globalCompanySelect");
+          const companyId = companySelector.value;
+          if (!companyId) {
+              alert("Najprv vyberte firmu.");
+              return;
+          }
+          const companyName = companySelector.selectedOptions[0]?.textContent.trim() || companyId;
+          const confirmationPhrase = "VYMAZAŤ VŠETKY DOKLADY";
+          if (!confirm(`Táto akcia natrvalo vymaže všetky uložené dokumenty firmy "${companyName}" iba z tejto aplikácie. Dokumenty vo Fakturuj.si zostanú zachované.\n\nPokračovať?`)) return;
+          if (prompt(`Na potvrdenie napíšte: ${confirmationPhrase}`) !== confirmationPhrase) {
+              alert("Text potvrdenia nesúhlasí. Dokumenty neboli vymazané.");
+              return;
+          }
+
+          const button = document.getElementById("deleteAllDocumentsBtn");
+          button.disabled = true;
+          const originalText = button.textContent;
+          button.textContent = "⏳ Mažem dokumenty...";
+          try {
+              const response = await fetch("/api/admin/documents", {
+                  method: "DELETE",
+                  headers: {
+                      "Content-Type": "application/json",
+                  },
+                  body: JSON.stringify({ companyId }),
+              });
+              const data = await response.json();
+              if (!response.ok || !data.success) {
+                  const deleted = data.deleted
+                      ? ` Už vymazané: ${data.deleted.database} z DB a ${data.deleted.xml} XML súborov.`
+                      : "";
+                  alert(`Chyba: ${data.error || "Dokumenty sa nepodarilo vymazať."}${deleted}`);
+                  return;
+              }
+              alert(`Dokumenty firmy "${companyName}" boli vymazané. MariaDB: ${data.deleted.database}, XML súbory: ${data.deleted.xml}.`);
+          } catch (error) {
+              alert("Chyba pri komunikácii so serverom. Stav mazania sa nepodarilo overiť.");
+          } finally {
+              button.disabled = false;
+              button.textContent = originalText;
+          }
       }
     </script>
   </body>

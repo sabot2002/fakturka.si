@@ -1,38 +1,86 @@
-require("dotenv").config();
-const crypto = require("crypto");
+const path = require("path");
+require("dotenv").config({ path: path.join(__dirname, ".env") });
 const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || "tajny_kluc_pre_sifrovanie_hesiel_123";
-const IV_LENGTH = 16;
+const {
+  decryptText: decryptSecret,
+  encryptText: encryptSecret,
+  isEncryptedText,
+} = require("./secretEncryption");
+const encryptText = (text) => encryptSecret(text, ENCRYPTION_KEY);
+const decryptText = (text) => decryptSecret(text, ENCRYPTION_KEY);
 
-function encryptText(text) {
-    if (!text || text === "********") return text;
-    let iv = crypto.randomBytes(IV_LENGTH);
-    let cipher = crypto.createCipheriv("aes-256-cbc", Buffer.from(ENCRYPTION_KEY.padEnd(32).slice(0, 32)), iv);
-    let encrypted = cipher.update(text);
-    encrypted = Buffer.concat([encrypted, cipher.final()]);
-    return iv.toString("hex") + ":" + encrypted.toString("hex");
+function isAccountantSender(value) {
+    return value === true || value === "true";
 }
 
-function decryptText(text) {
-    if (!text || !text.includes(":")) return text;
-    try {
-        let textParts = text.split(":");
-        let iv = Buffer.from(textParts.shift(), "hex");
-        let encryptedText = Buffer.from(textParts.join(":"), "hex");
-        let decipher = crypto.createDecipheriv("aes-256-cbc", Buffer.from(ENCRYPTION_KEY.padEnd(32).slice(0, 32)), iv);
-        let decrypted = decipher.update(encryptedText);
-        decrypted = Buffer.concat([decrypted, decipher.final()]);
-        return decrypted.toString();
-    } catch (e) { return text; }
-}
 const express = require("express");
 const session = require("express-session");
-const path = require("path");
 const fs = require("fs");
 const xlsx = require("xlsx");
 const multer = require("multer");
 const { XMLBuilder, XMLParser } = require("fast-xml-parser");
 const axios = require("axios");
 const nodemailer = require("nodemailer");
+const documentStore = require("./documentStore");
+const { generatePaymentUbl } = require("./ubl");
+const { generatePaymentQr } = require("./paymentQr");
+const {
+  LOCKED_QUOTATION_STATES,
+  buildRemotePaymentRequest,
+  buildRemoteStateRequest,
+  getAdvanceInvoicePaidAt,
+  getAdvanceInvoicePaymentState,
+  getAdvanceInvoiceStateChangeError,
+  getInvoiceRemainingAmount,
+  isRemoteInvoiceContentLocked,
+  getQuotationStateChangeError,
+  hasAdvanceInvoicePayments,
+} = require("./documentStatus");
+const { createDocumentArchive } = require("./documentArchive");
+const { validateCreditNote } = require("./creditNote");
+const { fetchRemoteUbl, getRemoteCollection, getRemoteDocumentType } = require("./fakturujDocument");
+const {
+  buildAdvancePaymentRequest,
+  parseAdvancePaymentResponse,
+} = require("./fakturujAdvancePayment");
+const { getSmtpSettings } = require("./smtpSettings");
+const expenseStore = require("./expenseStore");
+const { createExpenseArchive, safeFileName } = require("./expenseArchive");
+const { syncFakturujExpenses } = require("./fakturujExpenses");
+const { syncImapAttachments, verifyImapConnection } = require("./imapExpenseSync");
+const {
+  ImapSettingsError,
+  isImapEnabled,
+  validateImapSettings,
+} = require("./imapSettings");
+const { EmailRecipientError, parseEmailRecipients } = require("./emailRecipients");
+const {
+  createAdminUnlockExpiry,
+  getAdminTimeoutMinutes: normalizeAdminTimeoutMinutes,
+  hasValidAdminCredentials,
+  isAdminUnlockActive,
+} = require("./adminAccess");
+const {
+  canAccessClient,
+  canAccessCompany,
+  filterCompaniesForUser,
+  getUserCompanyIds,
+  normalizeCompanyIds,
+} = require("./companyAccess");
+const { normalizeDashboardPreferences } = require("./public/dashboardPreferences");
+const {
+  canIssueAdvancePaymentTaxDocument,
+  isVatPayer,
+  isVatPayerType,
+  normalizeCompanyVatSettings,
+  shouldAutomaticallyIssueAdvancePaymentTaxDocument,
+} = require("./vatProfile");
+const {
+  createNumberingSequence,
+  getCounterAfterDelete,
+  getNextSequenceValue,
+} = require("./documentNumbering");
+const appDataStore = require("./appDataStore");
 const app = express();
 const PORT = process.env.PORT || 8080;
 const puppeteer = require("puppeteer");
@@ -53,32 +101,701 @@ app.use(
 app.use(express.static(path.join(__dirname, "public")));
 
 const dataDir = path.join(__dirname, "data");
+const documentArchive = createDocumentArchive({
+  directory: path.join(dataDir, "documents"),
+});
+const expenseArchive = createExpenseArchive({
+  directory: path.join(dataDir, "expense-attachments"),
+});
 const settingsPath = path.join(dataDir, "settings.json");
 if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir);
 
+async function archiveRemoteDocumentArtifacts(document, apiConfig = getConfiguredApiConfig(document.companyId)) {
+  if (!apiConfig || !document.remoteId) return { stored: [], pending: [], errors: [] };
+  const collection = getRemoteCollection(document);
+  if (!collection) return { stored: [], pending: [], errors: [] };
+
+  const baseUrl = apiConfig.url.replace(/\/$/, "");
+  const documentUrl = `${baseUrl}/${collection}/${encodeURIComponent(document.remoteId)}`;
+  const headers = { Authorization: `Bearer ${apiConfig.key}` };
+  const stored = [];
+  const pending = [];
+  const errors = [];
+
+  const fetchArtifact = async ({ artifact, extension, endpoint, force = false, legacyArtifacts = [] }) => {
+    if (!force && (
+      documentArchive.has({ document, artifact })
+      || legacyArtifacts.some((legacyArtifact) => documentArchive.has({
+        document,
+        artifact: legacyArtifact,
+      }))
+    )) return false;
+    try {
+      const response = await axios.get(`${documentUrl}/${endpoint}`, {
+        headers,
+        responseType: "arraybuffer",
+        timeout: 30000,
+      });
+      const result = documentArchive.archive({
+        document,
+        artifact,
+        extension,
+        buffer: Buffer.from(response.data),
+      });
+      if (result.created) stored.push(result.fileName);
+      return result.created;
+    } catch (error) {
+      if (error.response?.status === 404) {
+        pending.push(artifact);
+        return false;
+      }
+      errors.push(`${artifact}: ${error.response?.status || error.message}`);
+      return false;
+    }
+  };
+
+  await fetchArtifact({ artifact: "fakturuj-pdf", extension: "pdf", endpoint: "pdf" });
+
+  const type = getRemoteDocumentType(document);
+  const isInvoiceOrCreditNote = ["PP", "FA", "VF", "DP"].includes(type)
+    || (type === "" && collection === "invoices");
+  if (!isInvoiceOrCreditNote) {
+    await fetchArtifact({
+      artifact: "fakturuj-xml",
+      extension: "xml",
+      endpoint: "ubl",
+      legacyArtifacts: ["fakturuj-ubl"],
+    });
+    return { stored, pending, errors };
+  }
+
+  await fetchArtifact({ artifact: "peppol-ubl", extension: "xml", endpoint: "peppol/xml" });
+  const mlsCreated = await fetchArtifact({
+    artifact: "peppol-mls",
+    extension: "xml",
+    endpoint: "peppol/mls",
+  });
+  await fetchArtifact({
+    artifact: "peppol-evidence",
+    extension: "zip",
+    endpoint: "peppol/zip",
+    force: mlsCreated,
+  });
+
+  return { stored, pending, errors };
+}
+
+function scheduleDocumentArchive(document, apiConfig = getConfiguredApiConfig(document.companyId)) {
+  setImmediate(() => {
+    archiveRemoteDocumentArtifacts(document, apiConfig)
+      .then(({ errors }) => {
+        if (errors.length > 0) {
+          console.error(`Archivácia dokladu ${document.number} nebola úplná: ${errors.join("; ")}`);
+        }
+      })
+      .catch((error) => {
+        console.error(`Archivácia dokladu ${document.number} zlyhala: ${error.message}`);
+      });
+  });
+}
+
+let archiveSweepRunning = false;
+async function retryPendingDocumentArchives() {
+  if (archiveSweepRunning) return;
+  archiveSweepRunning = true;
+  try {
+    const documents = [];
+    if (process.env.MYSQL_HOST && process.env.MYSQL_USER && process.env.MYSQL_DATABASE) {
+      try {
+        documents.push(...await documentStore.listRemoteDocuments());
+      } catch (error) {
+        console.error(`Načítanie dokladov na opakovanú archiváciu z MariaDB zlyhalo: ${error.message}`);
+      }
+    }
+
+    const documentsDirectory = path.join(dataDir, "documents");
+    if (fs.existsSync(documentsDirectory)) {
+      const directories = [
+        documentsDirectory,
+        ...fs.readdirSync(documentsDirectory, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory() && /^\d{4}$/.test(entry.name))
+          .map((entry) => path.join(documentsDirectory, entry.name)),
+      ];
+      for (const directory of directories) {
+        for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+          if (!entry.isFile() || path.extname(entry.name).toLowerCase() !== ".xml") continue;
+          try {
+            const document = new XMLParser().parse(
+              fs.readFileSync(path.join(directory, entry.name), "utf8"),
+            ).document;
+            if (document?.remoteId) documents.push(document);
+          } catch (error) {
+            console.error(`Archív preskočil nečitateľný XML súbor ${entry.name}: ${error.message}`);
+          }
+        }
+      }
+    }
+
+    const uniqueDocuments = new Map(
+      documents
+        .filter((document) => document.remoteId && document.companyId)
+        .map((document) => [`${document.companyId}:${document.remoteId}`, document]),
+    );
+    for (const document of uniqueDocuments.values()) {
+      const apiConfig = getConfiguredApiConfig(document.companyId);
+      if (!apiConfig) continue;
+      const { errors } = await archiveRemoteDocumentArtifacts(document, apiConfig);
+      if (errors.length > 0) {
+        console.error(`Opakovaná archivácia dokladu ${document.number} nebola úplná: ${errors.join("; ")}`);
+      }
+    }
+  } catch (error) {
+    console.error(`Opakovaná archivácia dokladov zlyhala: ${error.message}`);
+  } finally {
+    archiveSweepRunning = false;
+  }
+}
+
 const defaultSettings = {
-  defaultCompanyId: "", activeCompanyId: "", topBarColor: "#2c3e50", adminTimeout: 60, 
+  defaultCompanyId: "", activeCompanyId: "", topBarColor: "#2c3e50", adminTimeoutMinutes: 5,
   docColorCP: "#28a745", docColorZP: "#0056b3", docColorPP: "#dc3545", 
   perCompany: {}, 
   users: {}
 };
+let runtimeSettings = { ...defaultSettings };
 if (!fs.existsSync(settingsPath)) fs.writeFileSync(settingsPath, JSON.stringify(defaultSettings, null, 2));
 
-const getApiConfig = (companyId) => {
+function getAdminUnlockExpiry(req) {
+  const expiresAt = Number(req.session.adminUnlockedUntil);
+  if (!isAdminUnlockActive(expiresAt)) {
+    delete req.session.adminUnlockedUntil;
+    return null;
+  }
+  return expiresAt;
+}
+
+function isAdminRequest(req) {
+  return req.session.user?.isAdmin === true || getAdminUnlockExpiry(req) !== null;
+}
+
+function hasCompanyAccess(req, companyId) {
+  return canAccessCompany(
+    req.session.user,
+    runtimeSettings,
+    companyId,
+    isAdminRequest(req),
+  );
+}
+
+function removeLegacyMainUserSettings(settings) {
+  let changed = false;
+  for (const companySettings of Object.values(settings.perCompany || {})) {
+    if (!companySettings || typeof companySettings !== "object" || Array.isArray(companySettings)) {
+      continue;
+    }
+    if (Object.hasOwn(companySettings, "mainUserId")) {
+      delete companySettings.mainUserId;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function filterClientRequestFields(body) {
+  const allowedFields = new Set([
+    "name",
+    "ico",
+    "dic",
+    "icDph",
+    "address",
+    "city",
+    "zip",
+    "country",
+    "email",
+    "phone",
+    "iban",
+    "swift",
+    "defaultNote",
+    "internalNote",
+    "finalName",
+    "finalAddress",
+    "finalCity",
+    "finalZip",
+    "allowedCompanies",
+    "roles",
+  ]);
+  return Object.fromEntries(
+    Object.entries(body || {}).filter(([key]) => allowedFields.has(key)),
+  );
+}
+
+const getConfiguredApiConfig = (companyId) => {
     const specificUrl = process.env[`API_URL_COMPANY_${companyId}`];
     const specificKey = process.env[`API_KEY_COMPANY_${companyId}`];
     const specificFakturujId = process.env[`FAKTURUJ_COMPANY_ID_${companyId}`];
-    const globalUrl = process.env.FAKTURUJ_API_URL;
-    const globalKey = process.env.FAKTURUJ_API_KEY;
     const isDisabled = (val) => val === "none" || val === "disabled" || !val;
     if (isDisabled(specificUrl) || isDisabled(specificKey) || isDisabled(specificFakturujId)) return null;
     return { url: specificUrl, key: specificKey, fakturujCompanyId: specificFakturujId };
 };
 
+const getFakturujApiMode = (companyId) => {
+    const apiConfig = getConfiguredApiConfig(companyId);
+    const companySettings = runtimeSettings.perCompany?.[companyId] || {};
+    const enabled = companySettings.useFakturujApi !== false;
+    return { configured: Boolean(apiConfig), enabled: Boolean(apiConfig) && enabled };
+};
+
+const getApiConfig = (companyId) => {
+    const mode = getFakturujApiMode(companyId);
+    return mode.enabled ? getConfiguredApiConfig(companyId) : null;
+};
+
+const activeExpenseSyncs = new Map();
+
+async function syncCompanyExpenses(companyId, { automatic = false } = {}) {
+  const normalizedCompanyId = String(companyId || "").trim();
+  const companySettings = runtimeSettings.perCompany?.[normalizedCompanyId] || {};
+  const apiConfig = getApiConfig(normalizedCompanyId);
+  const imapEnabled = isImapEnabled(companySettings);
+  if (!apiConfig && !imapEnabled) {
+    return { companyId: normalizedCompanyId, skipped: true, reason: "Pre firmu nie je nakonfigurovaný API ani IMAP." };
+  }
+
+  if (activeExpenseSyncs.has(normalizedCompanyId)) {
+    return activeExpenseSyncs.get(normalizedCompanyId);
+  }
+  if (automatic && !(await expenseStore.claimAutomaticSync(normalizedCompanyId))) {
+    return { companyId: normalizedCompanyId, skipped: true, reason: "Automatická synchronizácia už prebehla v posledných 10 minútach." };
+  }
+
+  const syncPromise = (async () => {
+    const channels = {};
+    if (apiConfig) {
+      try {
+        channels.api = {
+          success: true,
+          ...await syncFakturujExpenses({
+            apiConfig,
+            companyId: normalizedCompanyId,
+            store: expenseStore,
+            archive: expenseArchive,
+          }),
+        };
+      } catch (error) {
+        await expenseStore.setChannelSyncResult(normalizedCompanyId, "api", {
+          syncedAt: null,
+          error: error.message,
+        });
+        channels.api = { success: false, error: error.message };
+      }
+    } else {
+      channels.api = { configured: false, skipped: true };
+    }
+
+    if (imapEnabled) {
+      try {
+        channels.imap = {
+          success: true,
+          ...await syncImapAttachments({
+            companyId: normalizedCompanyId,
+            settings: companySettings,
+            decryptPassword: (value) => decryptText(value),
+            store: expenseStore,
+            archive: expenseArchive,
+          }),
+        };
+      } catch (error) {
+        channels.imap = { success: false, error: error.message };
+      }
+    } else {
+      channels.imap = { configured: false, skipped: true };
+    }
+
+    const warnings = [
+      ...(channels.api?.warnings || []),
+      ...(channels.imap?.warnings || []),
+    ];
+    const success = Object.values(channels).every((channel) =>
+      channel.skipped || channel.success === true,
+    );
+    return {
+      companyId: normalizedCompanyId,
+      success,
+      channels,
+      warnings,
+      syncState: await expenseStore.getSyncState(normalizedCompanyId),
+    };
+  })();
+  activeExpenseSyncs.set(normalizedCompanyId, syncPromise);
+  try {
+    return await syncPromise;
+  } finally {
+    activeExpenseSyncs.delete(normalizedCompanyId);
+  }
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function parseDocumentAmount(value) {
+  if (value && typeof value === "object") value = value["#text"] || 0;
+  const normalized = String(value ?? "0").replace(/\s/g, "").replace(/[^\d,.-]/g, "");
+  const lastComma = normalized.lastIndexOf(",");
+  const lastDot = normalized.lastIndexOf(".");
+  const parsed = lastComma >= 0 && lastDot >= 0
+    ? lastComma > lastDot
+      ? normalized.replace(/\./g, "").replace(",", ".")
+      : normalized.replace(/,/g, "")
+    : lastComma >= 0 ? normalized.replace(",", ".") : normalized;
+  const amount = Number(parsed);
+  return Number.isFinite(amount) ? amount : 0;
+}
+
+function readLocalXmlDocument(documentId) {
+  const filePath = getFilePath(documentId);
+  if (!filePath) return null;
+  return new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document || null;
+}
+
+function listCreditNotesForParent(parentDocument, excludeDocumentId = null) {
+  const documentsDir = path.join(dataDir, "documents");
+  if (!fs.existsSync(documentsDir)) return [];
+  const directories = [
+    documentsDir,
+    ...fs.readdirSync(documentsDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && /^\d{4}$/.test(entry.name))
+      .map((entry) => path.join(documentsDir, entry.name)),
+  ];
+  const parser = new XMLParser();
+  const creditNotes = [];
+
+  for (const directory of directories) {
+    for (const file of fs.readdirSync(directory, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && path.extname(entry.name).toLowerCase() === ".xml")) {
+      const document = parser.parse(fs.readFileSync(path.join(directory, file.name), "utf8")).document;
+      if (String(document?.docType || "").toUpperCase() !== "DP"
+        || String(document.parentDocument || "") !== String(parentDocument)) continue;
+      const documentId = `${document.companyId}_${document.number}`;
+      if (excludeDocumentId && documentId === String(excludeDocumentId)) continue;
+      creditNotes.push(document);
+    }
+  }
+  return creditNotes;
+}
+
+async function fetchRemoteAdvanceInvoice(document, apiConfig) {
+  const response = await axios.get(
+    `${apiConfig.url.replace(/\/$/, "")}/advance-invoices/${encodeURIComponent(document.remoteId)}`,
+    {
+      headers: { Authorization: `Bearer ${apiConfig.key}` },
+      timeout: 30000,
+    },
+  );
+  const remoteInvoice = response.data?.data || response.data;
+  hasAdvanceInvoicePayments(remoteInvoice);
+  return remoteInvoice;
+}
+
+async function fetchRemoteInvoice(document, apiConfig) {
+  const response = await axios.get(
+    `${apiConfig.url.replace(/\/$/, "")}/invoices/${encodeURIComponent(document.remoteId)}`,
+    {
+      headers: { Authorization: `Bearer ${apiConfig.key}` },
+      timeout: 30000,
+    },
+  );
+  return response.data?.data || response.data;
+}
+
+async function addRemoteAdvanceInvoiceStatus(document) {
+  if (String(document.docType || "").toUpperCase() !== "ZP" || !document.remoteId) return;
+  try {
+    const apiConfig = getApiConfig(document.companyId);
+    if (!apiConfig) throw new Error("Pre firmu nie je nastavené API Fakturuj.si.");
+    const remoteInvoice = await fetchRemoteAdvanceInvoice(document, apiConfig);
+    const remotePaymentsTotal = remoteInvoice.payments.reduce(
+      (total, payment) => total + Math.max(0, Number(payment.amount) || 0),
+      0,
+    );
+    const localPaidTotal = Number(document.paidTotal) || 0;
+    const paidTotal = Math.max(localPaidTotal, remotePaymentsTotal);
+    const requestedAmount = parseDocumentAmount(
+      remoteInvoice.sumToPay ?? document.summary?.advanceRequested ?? document.summary?.grandTotal,
+    );
+    const remoteState = String(remoteInvoice.state || "").toUpperCase();
+
+    document.remotePaymentStatusVerified = true;
+    document.remotePaymentStatusError = "";
+    document.remotePaymentsReceived = hasAdvanceInvoicePayments(remoteInvoice);
+    document.remoteTaxDocumentMayExist = canIssueAdvancePaymentTaxDocument(document.companySnapshot)
+      && (remotePaymentsTotal > 0 || remoteState === "PAID");
+    document.remotePaymentCount = remoteInvoice.payments.length;
+    document.remotePaidTotal = remotePaymentsTotal;
+    document.paidTotal = paidTotal;
+    document.remainingAmount = Math.max(0, Number((requestedAmount - paidTotal).toFixed(2)));
+    if (remoteState) document.remoteStatus = remoteState;
+    if (["PAID", "CONVERTED_TO_INVOICE"].includes(remoteState)) document.isPaid = true;
+    else if (remotePaymentsTotal > 0) document.isPaid = document.remainingAmount <= 0.001;
+  } catch (error) {
+    document.remotePaymentStatusVerified = false;
+    document.remotePaymentStatusError = error.message;
+    document.remotePaymentsReceived = false;
+  }
+}
+
+async function getAdvanceInvoiceStatePaymentOptions(document, state) {
+  const paymentSummary = await documentStore.getAdvancePaymentSummary(
+    document.companyId,
+    document.number,
+  );
+  const hasLocalPayments = paymentSummary.paymentCount > 0 || paymentSummary.paidTotal > 0;
+  if (!hasLocalPayments) return {};
+
+  const invoiceTotal = Number(paymentSummary.invoiceTotal) > 0
+    ? Number(paymentSummary.invoiceTotal)
+    : documentStore.getAdvanceInvoiceTotal(document);
+  const paymentState = getAdvanceInvoicePaymentState(
+    paymentSummary.paidTotal,
+    invoiceTotal,
+  );
+  if (paymentState !== state) {
+    return {
+      error: {
+        status: 409,
+        error: "Stav zálohovej faktúry musí zodpovedať evidovaným platbám. Pri čiastočnej úhrade použite „Čiastočne zaplatená“ a po úplnej úhrade „Zaplatená“.",
+      },
+    };
+  }
+  if (state !== "PAID") return {};
+
+  const payments = await documentStore.listAdvancePayments(
+    document.companyId,
+    document.number,
+  );
+  const paidAt = getAdvanceInvoicePaidAt(payments, invoiceTotal);
+  if (!paidAt) {
+    return {
+      error: {
+        status: 409,
+        error: "Dátum úplnej úhrady zálohovej faktúry sa nepodarilo určiť z evidovaných platieb.",
+      },
+    };
+  }
+  return { paidAt };
+}
+
+async function validateAdvanceInvoiceReset(document, req) {
+  const paymentSummary = await documentStore.getAdvancePaymentSummary(
+    document.companyId,
+    document.number,
+  );
+  const hasLocalPayments = paymentSummary.paymentCount > 0 || paymentSummary.paidTotal > 0;
+  const admin = isAdminRequest(req);
+  const localStateError = getAdvanceInvoiceStateChangeError(
+    document.remoteStatus,
+    "CREATED",
+    admin,
+    hasLocalPayments,
+  );
+  if (localStateError) return { error: localStateError };
+
+  const apiConfig = getApiConfig(document.companyId);
+  if (!apiConfig) {
+    return { error: { status: 400, error: "Pre túto firmu nie je nastavené API Fakturuj.si." } };
+  }
+  const remoteInvoice = await fetchRemoteAdvanceInvoice(document, apiConfig);
+  const hasRemotePayments = hasAdvanceInvoicePayments(remoteInvoice);
+  const remoteState = String(remoteInvoice.state || "").toUpperCase();
+  const remoteStateError = getAdvanceInvoiceStateChangeError(
+    remoteState,
+    "CREATED",
+    admin,
+    hasLocalPayments || hasRemotePayments,
+  );
+  if (remoteStateError) return { error: remoteStateError };
+  if (remoteState !== "SENT") {
+    return {
+      error: {
+        status: 409,
+        error: "Stav zálohovej faktúry vo Fakturuj.si sa zmenil. Obnovte doklad a skúste znova.",
+      },
+    };
+  }
+  return { apiConfig, remoteInvoice };
+}
+
+function formatEuro(value) {
+  return `${Number(value || 0).toFixed(2)} €`;
+}
+
+function getAdvanceInvoiceTaxItems(advanceDoc) {
+  let items = advanceDoc.items?.item || [];
+  if (!Array.isArray(items)) items = [items];
+  if (items.length === 0) {
+    throw new documentStore.DocumentStoreError("Zálohová faktúra neobsahuje položky na výpočet DPH.");
+  }
+
+  const taxItems = items.flatMap((item) => {
+    const isGrouped = item?.isGrouped === true || String(item?.isGrouped).toLowerCase() === "true";
+    if (!isGrouped) return [item];
+    if (!item.originalItems) {
+      throw new documentStore.DocumentStoreError("Skryté položky zálohovej faktúry chýbajú.");
+    }
+    let originals = item.originalItems;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (originals && typeof originals === "object" && !Array.isArray(originals) && originals["#text"] !== undefined) {
+        originals = originals["#text"];
+      }
+      if (typeof originals !== "string") break;
+      try {
+        originals = JSON.parse(originals);
+      } catch {
+        throw new documentStore.DocumentStoreError("Skryté položky zálohovej faktúry nie sú čitateľné.");
+      }
+    }
+    if (originals && typeof originals === "object" && !Array.isArray(originals) && originals.item !== undefined) {
+      originals = originals.item;
+    }
+    if (!Array.isArray(originals)) originals = [originals];
+    if (!originals.length || originals.some((original) => !original || typeof original !== "object")) {
+      throw new documentStore.DocumentStoreError("Skryté položky zálohovej faktúry chýbajú.");
+    }
+    return originals.map((original) => ({
+      quantity: original.quantity ?? original.qty ?? 1,
+      price: original.price ?? original.unitPrice ?? 0,
+      discount: original.discount ?? 0,
+      vat: original.vat ?? original.vatRate ?? 0,
+      total: original.total ?? original.lineTotal ?? "0.00 €",
+    }));
+  });
+  let totalWeight = 0;
+  for (const item of taxItems) {
+    const rawRate = Number(item.vat ?? item.vatRate ?? 0);
+    const discount = Number(item.discount ?? 0);
+    if (!Number.isFinite(rawRate) || rawRate < 0 || !Number.isFinite(discount) || discount < 0 || discount > 100) {
+      throw new documentStore.DocumentStoreError("Položka zálohovej faktúry má neplatnú sadzbu DPH alebo zľavu.");
+    }
+    const listedGross = parseDocumentAmount(item.total ?? item.lineTotal);
+    const calculatedGross = Number(item.quantity ?? item.qty ?? 0)
+      * parseDocumentAmount(item.price ?? item.unitPrice)
+      * (1 - discount / 100)
+      * (1 + rawRate / 100);
+    totalWeight += Math.max(0, listedGross > 0 ? listedGross : calculatedGross);
+  }
+  if (totalWeight <= 0) {
+    throw new documentStore.DocumentStoreError("Položky zálohovej faktúry nemajú kladnú hodnotu na rozdelenie platby.");
+  }
+  return taxItems;
+}
+
+function buildAdvancePaymentTaxDocument(advanceDoc, payment, number, vatPayer) {
+  const sourceItems = getAdvanceInvoiceTaxItems(advanceDoc);
+
+  const groups = new Map();
+  for (const item of sourceItems) {
+    const rate = vatPayer ? Math.max(0, Number(item.vat) || 0) : 0;
+    const quantity = Number(item.quantity) || 0;
+    const price = parseDocumentAmount(item.price);
+    const discount = Math.min(100, Math.max(0, Number(item.discount) || 0));
+    const listedGross = parseDocumentAmount(item.total);
+    const gross = listedGross > 0
+      ? listedGross
+      : quantity * price * (1 - discount / 100) * (1 + rate / 100);
+    const key = String(rate);
+    const group = groups.get(key) || { rate, weight: 0 };
+    group.weight += Math.max(0, gross);
+    groups.set(key, group);
+  }
+
+  const taxGroups = [...groups.values()];
+  const rawTotalWeight = taxGroups.reduce((total, group) => total + group.weight, 0);
+  const totalWeight = rawTotalWeight;
+  const lastWeightedGroup = taxGroups.reduce((last, group, index) => group.weight > 0 ? index : last, -1);
+  let allocatedCents = 0;
+  const amountCents = Math.round(payment.amount * 100);
+  const items = taxGroups.map((group, index) => {
+    const share = group.weight / totalWeight;
+    const grossCents = group.weight === 0
+      ? 0
+      : index === lastWeightedGroup
+        ? amountCents - allocatedCents
+        : Math.round(amountCents * share);
+    allocatedCents += grossCents;
+    const gross = grossCents / 100;
+    const net = vatPayer && group.rate > 0
+      ? Math.round((gross / (1 + group.rate / 100)) * 100) / 100
+      : gross;
+    const vat = Math.round((gross - net) * 100) / 100;
+    return {
+      code: "",
+      description: `Prijatá platba k zálohovej faktúre ${advanceDoc.number}`,
+      quantity: "1",
+      unit: "ks",
+      price: net.toFixed(2),
+      discount: "0",
+      vat: String(group.rate),
+      vatAmount: formatEuro(vat),
+      total: formatEuro(gross),
+    };
+  });
+
+  const subtotal = items.reduce((total, item) => total + parseDocumentAmount(item.price), 0);
+  const vatTotal = items.reduce((total, item) => total + parseDocumentAmount(item.vatAmount), 0);
+  const issueDate = new Date().toISOString().slice(0, 10);
+  const taxDocument = {
+    number,
+    docType: "DDP",
+    type: "Daňový doklad k prijatej platbe",
+    date: new Date().toISOString(),
+    issueDate,
+    deliveryDate: payment.paymentDate,
+    validUntil: null,
+    paymentDate: payment.paymentDate,
+    paymentAmount: payment.amount,
+    advanceInvoiceNumber: advanceDoc.number,
+    variableSymbol: advanceDoc.variableSymbol || String(advanceDoc.number).replace(/\D/g, ""),
+    paymentRecordId: payment.id,
+    paymentRequestId: payment.requestId,
+    parentDocument: `${advanceDoc.companyId}_${advanceDoc.number}`,
+    companyId: advanceDoc.companyId,
+    clientId: advanceDoc.clientId,
+    currency: advanceDoc.currency || "EUR",
+    companySnapshot: advanceDoc.companySnapshot,
+    clientSnapshot: advanceDoc.clientSnapshot,
+    showFinalRecipient: advanceDoc.showFinalRecipient,
+    items: { item: items },
+    summary: {
+      subtotal: formatEuro(subtotal),
+      discountTotal: formatEuro(0),
+      vatTotal: formatEuro(vatTotal),
+      grandTotal: formatEuro(payment.amount),
+    },
+    isLocked: true,
+    isPaid: false,
+    createdBy: advanceDoc.createdBy || "Neznámy",
+    remoteStatus: "CREATED",
+  };
+  return taxDocument;
+}
+
+function persistAdvancePaymentTaxDocument(advanceDoc, payment, number, vatPayer) {
+  const safeNumber = String(number).replace(/\//g, "-");
+  const taxDocumentId = `${advanceDoc.companyId}_${number}`;
+  if (!getFilePath(taxDocumentId)) {
+    const taxDocument = buildAdvancePaymentTaxDocument(advanceDoc, payment, number, vatPayer);
+    const taxDocYear = taxDocument.issueDate.slice(0, 4);
+    const taxDocDir = path.join(dataDir, "documents", taxDocYear);
+    if (!fs.existsSync(taxDocDir)) fs.mkdirSync(taxDocDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(taxDocDir, `${advanceDoc.companyId}_${safeNumber}.xml`),
+      new XMLBuilder({ format: true }).build({ document: taxDocument }),
+    );
+  }
+  return taxDocumentId;
+}
 
 // --- AUTENTIFIKÁCIA ---
 app.post("/api/auth/login", (req, res) => {
+  delete req.session.adminUnlockedUntil;
   const { username, password } = req.body;
   if (!username) return res.status(401).json({ success: false, message: "Zadajte používateľské meno." });
 
@@ -89,8 +806,7 @@ app.post("/api/auth/login", (req, res) => {
     return res.json({ success: true, user: req.session.user });
   }
 
-  const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-  const userSettings = settings.users || {};
+  const userSettings = runtimeSettings.users || {};
   const userKeys = Object.keys(process.env).filter(k => k.startsWith("USER_") && k.endsWith("_PASSWORD"));
   
   for (const key of userKeys) {
@@ -118,8 +834,7 @@ app.post("/api/auth/login", (req, res) => {
 app.get("/api/auth/status", (req, res) => {
   if (req.session.loggedIn && req.session.user && req.session.user.key) {
     try {
-      const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-      const userSettings = settings.users || {};
+      const userSettings = runtimeSettings.users || {};
       const uKey = req.session.user.key;
       if (userSettings[uKey]) {
         req.session.user.contactPerson = userSettings[uKey].contactPerson || "";
@@ -129,70 +844,509 @@ app.get("/api/auth/status", (req, res) => {
       }
     } catch (e) {}
   }
-  res.json({ loggedIn: !!req.session.loggedIn, user: req.session.user || null });
+  res.json({
+    loggedIn: !!req.session.loggedIn,
+    user: req.session.user || null,
+    adminUnlockedUntil: getAdminUnlockExpiry(req),
+  });
 });
 
 app.post("/api/auth/verify-admin", (req, res) => {
-  const { password } = req.body;
-  if (password === process.env.ADMIN_PASSWORD) res.json({ success: true });
-  else res.status(401).json({ success: false, message: "Nesprávne admin heslo." });
+  if (!req.session.loggedIn) {
+    return res.status(401).json({ success: false, message: "Najprv sa prihláste." });
+  }
+  const expectedPassword = process.env.ADMIN_PASSWORD;
+  const expectedUsername = process.env.ADMIN_USERNAME || "admin";
+  const username = req.body?.username;
+  const password = req.body?.password;
+  if (!expectedPassword) {
+    return res.status(500).json({
+      success: false,
+      message: "Administrátorské heslo nie je nastavené v súbore .env.",
+    });
+  }
+  if (hasValidAdminCredentials(username, password, expectedUsername, expectedPassword)) {
+    const expiresAt = createAdminUnlockExpiry(
+      Date.now(),
+      runtimeSettings.adminTimeoutMinutes,
+    );
+    req.session.adminUnlockedUntil = expiresAt;
+    return res.json({ success: true, expiresAt });
+  }
+  return res.status(401).json({
+    success: false,
+    message: "Nesprávne administrátorské prihlasovacie meno alebo heslo.",
+  });
+});
+
+app.post("/api/auth/lock-admin", (req, res) => {
+  if (!req.session.loggedIn) {
+    return res.status(401).json({ success: false, message: "Najprv sa prihláste." });
+  }
+  delete req.session.adminUnlockedUntil;
+  res.json({ success: true });
+});
+
+app.post("/api/auth/logout", (req, res) => {
+  req.session.destroy((error) => {
+    if (error) {
+      return res.status(500).json({ success: false, error: "Odhlásenie sa nepodarilo." });
+    }
+    res.clearCookie("connect.sid");
+    res.json({ success: true });
+  });
 });
 
 app.use("/api", (req, res, next) => {
-  if (req.session.loggedIn || req.path === "/auth/login" || req.path === "/auth/status" || req.path === "/auth/verify-admin") next();
+  if (req.session.loggedIn || req.path === "/auth/login" || req.path === "/auth/status"
+    || req.path === "/auth/verify-admin" || req.path === "/auth/lock-admin"
+    || req.path === "/auth/logout") next();
   else res.status(401).json({ error: "Neautorizovaný prístup" });
+});
+
+app.use("/api", async (req, res, next) => {
+  try {
+    const administrator = isAdminRequest(req);
+    const pathName = req.path;
+    const companyMatch = pathName.match(/^\/companies\/([^/]+)$/);
+    let companyId = "";
+
+    if (pathName === "/companies" && req.method === "POST" && !administrator) {
+      return res.status(403).json({ error: "Novú firmu môže vytvoriť iba Administrátor." });
+    }
+    if (pathName.startsWith("/sync/items") && !administrator) {
+      return res.status(403).json({ error: "Synchronizáciu položiek s Fakturuj.si môže vykonať iba Administrátor." });
+    }
+    if (companyMatch && req.method !== "GET") {
+      companyId = decodeURIComponent(companyMatch[1]);
+    } else if (pathName.startsWith("/expenses")) {
+      companyId = req.query.companyId || req.body?.companyId;
+    } else if (pathName === "/save-document") {
+      companyId = req.body?.data?.companyId;
+    } else if (pathName.startsWith("/items/") || pathName === "/items"
+      || pathName.startsWith("/sync/clients") || pathName.startsWith("/sync/items")) {
+      companyId = req.query.companyId || req.body?.companyId;
+    } else if (pathName.startsWith("/documents/")) {
+      const documentMatch = pathName.match(/^\/documents\/([^/]+)/);
+      if (documentMatch && documentMatch[1] !== "years") {
+        const documentId = decodeURIComponent(documentMatch[1]);
+        const databaseDocument = await documentStore.getByRouteId(documentId);
+        const filePath = databaseDocument ? null : getFilePath(documentId);
+        if (databaseDocument || filePath) {
+          const document = databaseDocument
+            || new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document;
+          if (!administrator && !document.companyId) {
+            return res.status(403).json({ error: "K tomuto dokumentu nemáte pridelený prístup." });
+          }
+          companyId = document.companyId;
+        }
+      }
+    } else if (pathName.startsWith("/push-to-fakturuj/") || pathName.startsWith("/send-email/")) {
+      const documentId = decodeURIComponent(pathName.split("/").pop());
+      const databaseDocument = await documentStore.getByRouteId(documentId);
+      const filePath = databaseDocument ? null : getFilePath(documentId);
+      if (databaseDocument || filePath) {
+        const document = databaseDocument
+          || new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document;
+        if (!administrator && !document.companyId) {
+          return res.status(403).json({ error: "K tomuto dokumentu nemáte pridelený prístup." });
+        }
+        companyId = document.companyId;
+      }
+    } else if (pathName === "/clients" && req.method === "POST" && !administrator) {
+      const allowedCompanyIds = getUserCompanyIds(req.session.user, runtimeSettings);
+      if (allowedCompanyIds.length === 0) {
+        return res.status(403).json({ error: "Administrátor vám zatiaľ nepridelil žiadnu firmu." });
+      }
+      const requestedIds = normalizeCompanyIds(req.body?.allowedCompanies);
+      if (requestedIds.some((id) => !allowedCompanyIds.includes(id))) {
+        return res.status(403).json({ error: "Klienta možno priradiť iba k vašim firmám." });
+      }
+      req.body.allowedCompanies = requestedIds.length > 0 ? requestedIds : allowedCompanyIds;
+      req.body = filterClientRequestFields(req.body);
+    } else if (pathName.startsWith("/clients/") && req.method !== "GET" && !administrator) {
+      const clientId = decodeURIComponent(pathName.slice("/clients/".length));
+      const client = (await appDataStore.getClients())
+        .find((entry) => String(entry.id) === clientId);
+      const allowedCompanyIds = getUserCompanyIds(req.session.user, runtimeSettings);
+      if (!client || !canAccessClient(client, allowedCompanyIds)) {
+        return res.status(403).json({ error: "K tomuto klientovi nemáte prístup." });
+      }
+      if (req.method === "PUT" && req.body?.allowedCompanies !== undefined) {
+        const requestedIds = normalizeCompanyIds(req.body.allowedCompanies);
+        if (requestedIds.some((id) => !allowedCompanyIds.includes(id))) {
+          return res.status(403).json({ error: "Klienta možno priradiť iba k vašim firmám." });
+        }
+        const clientCompanyIds = normalizeCompanyIds(client.allowedCompanies);
+        if (clientCompanyIds.length === 0) {
+          req.body.allowedCompanies = [];
+        } else {
+          const hiddenCompanyIds = clientCompanyIds
+            .filter((id) => !allowedCompanyIds.includes(id));
+          const visibleCompanyIds = requestedIds.length > 0 ? requestedIds : allowedCompanyIds;
+          req.body.allowedCompanies = [...new Set([...visibleCompanyIds, ...hiddenCompanyIds])];
+        }
+      }
+      req.body = filterClientRequestFields(req.body);
+    }
+
+    if (companyId && !administrator && !hasCompanyAccess(req, companyId)) {
+      return res.status(403).json({ error: "K tejto firme nemáte pridelený prístup." });
+    }
+    next();
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
 // --- NASTAVENIA A SYSTÉM ---
 app.get("/api/system/users", (req, res) => {
+  if (!isAdminRequest(req)) {
+    const userKey = req.session.user?.key;
+    return res.json(userKey ? [userKey] : []);
+  }
   const keys = Object.keys(process.env).filter(k => k.startsWith("USER_") && k.endsWith("_PASSWORD"));
   res.json(keys.map(k => k.replace("_PASSWORD", "")));
 });
 
-app.get("/api/settings", (req, res) => {
+app.get("/api/settings", async (req, res) => {
   try {
-    const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    const settings = await appDataStore.getSettings(defaultSettings);
+    removeLegacyMainUserSettings(settings);
+    const companies = await appDataStore.getCompanies();
+    const administrator = isAdminRequest(req);
+    delete settings.adminPassword;
+    if (!administrator) {
+      const visibleCompanyIds = new Set(
+        filterCompaniesForUser(companies, req.session.user, settings)
+          .map((company) => String(company.id)),
+      );
+      settings.perCompany = Object.fromEntries(
+        Object.entries(settings.perCompany || {})
+          .filter(([companyId]) => visibleCompanyIds.has(String(companyId))),
+      );
+      if (!visibleCompanyIds.has(String(settings.defaultCompanyId || ""))) {
+        settings.defaultCompanyId = "";
+      }
+      if (!visibleCompanyIds.has(String(settings.activeCompanyId || ""))) {
+        settings.activeCompanyId = "";
+      }
+      const userKey = req.session.user?.key;
+      const currentUserSettings = userKey && settings.users?.[userKey]
+        ? { ...settings.users[userKey] }
+        : null;
+      if (currentUserSettings) delete currentUserSettings.allowedCompanyIds;
+      settings.users = userKey && settings.users?.[userKey]
+        ? { [userKey]: currentUserSettings }
+        : {};
+      for (const companySettings of Object.values(settings.perCompany || {})) {
+        if (!companySettings || typeof companySettings !== "object") continue;
+        delete companySettings.noPeppolSend;
+      }
+      delete settings.adminTimeoutMinutes;
+      delete settings.adminTimeout;
+      delete settings.docColorCP;
+      delete settings.docColorZP;
+      delete settings.docColorPP;
+    }
+    settings.fakturujApiAvailability = Object.fromEntries(
+      companies
+        .filter((company) => administrator || hasCompanyAccess(req, company.id))
+        .map((company) => [String(company.id), Boolean(getConfiguredApiConfig(company.id))]),
+    );
     if (settings.perCompany) {
         for (let compId in settings.perCompany) {
-            if (settings.perCompany[compId].smtpPass && settings.perCompany[compId].smtpPass !== "********") {
-                settings.perCompany[compId].smtpPass = "********"; // Z bezpečnostných dôvodov posielame len hviezdičky
+            for (const passwordField of ["smtpPass", "accountantSmtpPass", "imapPass"]) {
+                if (settings.perCompany[compId][passwordField]
+                  && settings.perCompany[compId][passwordField] !== "********") {
+                    settings.perCompany[compId][passwordField] = "********";
+                }
             }
         }
     }
     res.json(settings);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.post("/api/settings", (req, res) => {
+app.post("/api/settings", async (req, res) => {
   try {
-    const newSettings = req.body;
-    const existingSettings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-    const isAdminSession = req.session.user && req.session.user.isAdmin;
-    const isAdminPassword = newSettings.adminPassword && newSettings.adminPassword === process.env.ADMIN_PASSWORD;
-    
+    const requestedSettings = req.body || {};
+    const existingSettings = await appDataStore.getSettings(defaultSettings);
+    const administrator = isAdminRequest(req);
+    let newSettings;
+
+    if (administrator) {
+      newSettings = requestedSettings;
+      const timeoutMinutes = Number(newSettings.adminTimeoutMinutes);
+      if (!Number.isInteger(timeoutMinutes) || timeoutMinutes < 1 || timeoutMinutes > 1440) {
+        return res.status(400).json({ error: "Platnosť administrátorského odomknutia musí byť 1 až 1440 minút." });
+      }
+      newSettings.adminTimeoutMinutes = normalizeAdminTimeoutMinutes(timeoutMinutes);
+      const companies = await appDataStore.getCompanies();
+      const validCompanyIds = new Set(companies.map((company) => String(company.id)));
+      for (const [userKey, userSettings] of Object.entries(newSettings.users || {})) {
+        if (!userSettings || typeof userSettings !== "object" || Array.isArray(userSettings)) {
+          return res.status(400).json({ error: "Nastavenia používateľa majú neplatný formát." });
+        }
+        const assignedCompanyIds = normalizeCompanyIds(userSettings?.allowedCompanyIds);
+        if (assignedCompanyIds.some((id) => !validCompanyIds.has(id))) {
+          return res.status(400).json({ error: "Používateľovi bola priradená neexistujúca firma." });
+        }
+        userSettings.allowedCompanyIds = assignedCompanyIds;
+        Object.assign(userSettings, normalizeDashboardPreferences(userSettings, {
+          allowedCompanyIds: assignedCompanyIds,
+          allowAnyCompany: req.session.user?.isAdmin === true && userKey === req.session.user.key,
+        }));
+      }
+    } else {
+      const companyId = String(requestedSettings.companyId || "").trim();
+      if (!companyId || !hasCompanyAccess(req, companyId)) {
+        return res.status(403).json({ error: "Nastavenia môžete meniť iba pre pridelenú firmu." });
+      }
+      const userKey = req.session.user?.key;
+      const requestedCompanySettings = requestedSettings.perCompany?.[companyId] || {};
+      newSettings = {
+        ...existingSettings,
+        perCompany: {
+          ...(existingSettings.perCompany || {}),
+          [companyId]: {
+            ...(existingSettings.perCompany?.[companyId] || {}),
+            ...requestedCompanySettings,
+            noPeppolSend: existingSettings.perCompany?.[companyId]?.noPeppolSend === true,
+          },
+        },
+      };
+      for (const [configuredCompanyId, companySettings] of Object.entries(newSettings.perCompany)) {
+        if (configuredCompanyId === companyId) continue;
+        for (const passwordField of ["smtpPass", "accountantSmtpPass", "imapPass"]) {
+          if (companySettings[passwordField]) companySettings[passwordField] = "********";
+        }
+      }
+
+      const requestedUsers = requestedSettings.users || {};
+      const currentUsers = existingSettings.users || {};
+      for (const [userKey, requestedUser] of Object.entries(requestedUsers)) {
+        if (Object.hasOwn(requestedUser || {}, "allowedCompanyIds")
+          && JSON.stringify(normalizeCompanyIds(requestedUser.allowedCompanyIds))
+          !== JSON.stringify(normalizeCompanyIds(currentUsers[userKey]?.allowedCompanyIds))) {
+          return res.status(403).json({ error: "Prístup používateľov k firmám môže meniť iba Administrátor." });
+        }
+      }
+
+      if (userKey && requestedUsers[userKey]) {
+        const userSettings = {
+          ...currentUsers[userKey],
+          ...requestedUsers[userKey],
+        };
+        const dashboardPreferences = normalizeDashboardPreferences(userSettings, {
+          allowedCompanyIds: getUserCompanyIds(req.session.user, runtimeSettings),
+        });
+        newSettings.users = {
+          ...currentUsers,
+          [userKey]: {
+            ...userSettings,
+            ...dashboardPreferences,
+            allowedCompanyIds: currentUsers[userKey]?.allowedCompanyIds || [],
+          },
+        };
+      }
+    }
+
+    removeLegacyMainUserSettings(newSettings);
+
     // OPRAVA: noPeppolSend a testMode sú teraz perCompany, netreba globálnu kontrolu
     delete newSettings.adminPassword;
+    delete newSettings.fakturujApiAvailability;
+    for (const companySettings of Object.values(newSettings.perCompany || {})) {
+      validateImapSettings(companySettings);
+    }
     // Zašifrujeme SMTP heslo, ak bolo zmenené
     if (newSettings.perCompany) {
         for (let compId in newSettings.perCompany) {
             const cSet = newSettings.perCompany[compId];
-            if (cSet.smtpPass && cSet.smtpPass !== "********") {
-                cSet.smtpPass = encryptText(cSet.smtpPass);
-            } else if (cSet.smtpPass === "********") {
-                // Ak prišli hviezdičky, znamená to, že heslo nechceme zmeniť, vytiahneme staré zo súboru
-                const oldSettings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-                cSet.smtpPass = oldSettings.perCompany?.[compId]?.smtpPass || "";
+            delete cSet.generateTaxDocumentsForNonVat;
+            for (const passwordField of ["smtpPass", "accountantSmtpPass", "imapPass"]) {
+                if (cSet[passwordField] && cSet[passwordField] !== "********") {
+                    cSet[passwordField] = encryptText(cSet[passwordField]);
+                } else if (cSet[passwordField] === "********") {
+                    cSet[passwordField] = existingSettings.perCompany?.[compId]?.[passwordField] || "";
+                }
             }
         }
     }
-    fs.writeFileSync(settingsPath, JSON.stringify(newSettings, null, 2));
+    await appDataStore.saveSettings(newSettings);
+    runtimeSettings = newSettings;
     res.json({ success: true });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  } catch (e) {
+    res.status(e.status || (e instanceof ImapSettingsError ? e.status : 500))
+      .json({ error: e.message });
+  }
+});
+
+function requireExpenseCompanyId(value) {
+  const companyId = value == null ? "" : String(value).trim();
+  if (!companyId) throw Object.assign(new Error("Vyberte firmu."), { status: 400 });
+  return companyId;
+}
+
+app.get("/api/expenses", async (req, res) => {
+  try {
+    const companyId = requireExpenseCompanyId(req.query.companyId);
+    if (!hasCompanyAccess(req, companyId)) {
+      return res.status(403).json({ error: "K nákladom tejto firmy nemáte prístup." });
+    }
+    if (!(await appDataStore.getCompany(companyId))) {
+      return res.status(404).json({ error: "Firma sa nenašla." });
+    }
+
+    const [expenses, attachments, syncState] = await Promise.all([
+      expenseStore.listRemoteExpenses(companyId),
+      expenseStore.listAttachments(companyId),
+      expenseStore.getSyncState(companyId),
+    ]);
+    const companySettings = runtimeSettings.perCompany?.[companyId] || {};
+    res.json({
+      expenses,
+      attachments,
+      integrations: {
+        api: Boolean(getApiConfig(companyId)),
+        imap: isImapEnabled(companySettings),
+      },
+      sync: {
+        apiAt: syncState.last_api_sync_at || null,
+        apiError: syncState.last_api_error || null,
+        imapAt: syncState.last_imap_sync_at || null,
+        imapError: syncState.last_imap_error || null,
+      },
+    });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.post("/api/expenses/sync", async (req, res) => {
+  try {
+    const companyId = requireExpenseCompanyId(req.body?.companyId);
+    if (!hasCompanyAccess(req, companyId)) {
+      return res.status(403).json({ error: "K nákladom tejto firmy nemáte prístup." });
+    }
+    const result = await syncCompanyExpenses(companyId);
+    if (result.skipped) return res.status(400).json({ error: result.reason });
+    res.status(result.success ? 200 : 502).json(result);
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.post("/api/expenses/auto-sync", async (req, res) => {
+  try {
+    const companies = (await appDataStore.getCompanies())
+      .filter((company) => hasCompanyAccess(req, company.id));
+    const results = [];
+    for (const company of companies) {
+      const companyId = String(company.id);
+      if (!getApiConfig(companyId)
+        && !isImapEnabled(runtimeSettings.perCompany?.[companyId] || {})) continue;
+      results.push(await syncCompanyExpenses(companyId, { automatic: true }));
+    }
+    const success = results.every((result) => result.skipped || result.success);
+    res.status(success ? 200 : 502).json({ success, results });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post("/api/expenses/imap-test", async (req, res) => {
+  try {
+    const companyId = requireExpenseCompanyId(req.body?.companyId);
+    if (!hasCompanyAccess(req, companyId)) {
+      return res.status(403).json({ error: "K nastaveniam tejto firmy nemáte prístup." });
+    }
+    const settings = runtimeSettings.perCompany?.[companyId] || {};
+    await verifyImapConnection({
+      settings,
+      decryptPassword: (value) => decryptText(value),
+    });
+    res.json({ success: true, message: "IMAP pripojenie je funkčné." });
+  } catch (error) {
+    res.status(error instanceof ImapSettingsError ? error.status : 502)
+      .json({ error: error.message });
+  }
+});
+
+app.post("/api/expenses/attachments/:id/link", async (req, res) => {
+  try {
+    const companyId = requireExpenseCompanyId(req.body?.companyId);
+    if (!hasCompanyAccess(req, companyId)) {
+      return res.status(403).json({ error: "K nákladom tejto firmy nemáte prístup." });
+    }
+    const remoteId = String(req.body?.remoteId || "");
+    if (!/^[a-f0-9]{24}$/i.test(remoteId)) {
+      return res.status(400).json({ error: "Vybraný náklad má neplatné ID." });
+    }
+    const attachment = await expenseStore.getAttachment(companyId, req.params.id);
+    if (!attachment || attachment.sourceType !== "EMAIL") {
+      return res.status(404).json({ error: "Emailová príloha sa nenašla." });
+    }
+    const linked = await expenseStore.linkAttachment(companyId, req.params.id, remoteId);
+    if (!linked) return res.status(404).json({ error: "Náklad sa nenašiel alebo príloha nie je emailová." });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.get("/api/expenses/attachments/:id/content", async (req, res) => {
+  try {
+    const attachment = await expenseStore.getAttachmentById(req.params.id);
+    if (!attachment) return res.status(404).json({ error: "Príloha sa nenašla." });
+    if (!hasCompanyAccess(req, attachment.companyId)) {
+      return res.status(403).json({ error: "K tejto prílohe nemáte prístup." });
+    }
+
+    const filePath = expenseArchive.resolveArchivePath(attachment.relativePath);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: "Súbor prílohy sa na disku nenašiel." });
+    }
+    const stat = fs.statSync(filePath);
+    const safeName = safeFileName(attachment.filename);
+    const fallbackName = safeName.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+    const disposition = attachment.contentType === "application/zip" ? "attachment" : "inline";
+    res.setHeader("Content-Type", attachment.contentType);
+    res.setHeader("Content-Length", stat.size);
+    res.setHeader("Content-Disposition",
+      `${disposition}; filename="${fallbackName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, no-store");
+    const stream = fs.createReadStream(filePath);
+    stream.on("error", (error) => {
+      console.error(`Čítanie prílohy ${attachment.id} zlyhalo: ${error.message}`);
+      if (res.headersSent) res.destroy(error);
+      else res.status(500).json({ error: "Prílohu sa nepodarilo načítať." });
+    });
+    stream.pipe(res);
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
 });
 
 // --- SKLAD ---
-app.get("/api/items", (req, res) => {
+function requireCompanyId(value) {
+  const companyId = value == null ? "" : String(value).trim();
+  if (!companyId) {
+    const error = new Error("Vyberte firmu pre prácu s cenníkom.");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  return companyId;
+}
+
+app.get("/api/items", async (req, res) => {
   try {
-    let items = JSON.parse(fs.readFileSync(itemsPath, "utf8"));
+    const companyId = requireCompanyId(req.query.companyId);
+    const company = await appDataStore.getCompany(companyId);
+    if (!company) return res.status(404).json({ error: "Vybraná firma neexistuje." });
+    let items = await appDataStore.getCatalogItems(companyId);
     let changed = false;
     
     // Zistíme, či každá položka má unikátne _id (potrebné pre editáciu)
@@ -204,13 +1358,17 @@ app.get("/api/items", (req, res) => {
        return item;
     });
     
-    if (changed) fs.writeFileSync(itemsPath, JSON.stringify(items, null, 2));
+    if (changed) await appDataStore.replaceCatalogItems(companyId, items);
     res.json(items);
-  } catch (error) { res.status(500).json({ error: error.message }); }
+  } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
 });
-app.post("/api/items", (req, res) => {
+app.post("/api/items", async (req, res) => {
   try {
-    let items = JSON.parse(fs.readFileSync(itemsPath, "utf8"));
+    const companyId = requireCompanyId(req.query.companyId);
+    let items = await appDataStore.getCatalogItems(companyId);
+    if (!(await appDataStore.getCompany(companyId))) {
+      return res.status(404).json({ error: "Vybraná firma neexistuje." });
+    }
     const newItem = req.body;
     const code = String(newItem["Kód"] || "").trim();
 
@@ -222,14 +1380,15 @@ app.post("/api/items", (req, res) => {
     newItem._id = Date.now().toString();
     newItem.localChanged = true; 
     items.push(newItem);
-    fs.writeFileSync(itemsPath, JSON.stringify(items, null, 2));
+    await appDataStore.replaceCatalogItems(companyId, items);
     res.json({ success: true, item: newItem });
-  } catch (error) { res.status(500).json({ error: error.message }); }
+  } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
 });
 
-app.put("/api/items/:id", (req, res) => {
+app.put("/api/items/:id", async (req, res) => {
   try {
-    let items = JSON.parse(fs.readFileSync(itemsPath, "utf8"));
+    const companyId = requireCompanyId(req.query.companyId);
+    let items = await appDataStore.getCatalogItems(companyId);
     const index = items.findIndex(i => String(i._id) === String(req.params.id));
     
     if (index !== -1) {
@@ -241,27 +1400,28 @@ app.put("/api/items/:id", (req, res) => {
       }
 
       items[index] = { ...items[index], ...req.body, localChanged: true };
-      fs.writeFileSync(itemsPath, JSON.stringify(items, null, 2));
+      await appDataStore.replaceCatalogItems(companyId, items);
       res.json({ success: true });
     } else {
       res.status(404).json({ error: "Položka sa nenašla." });
     }
-  } catch (error) { res.status(500).json({ error: error.message }); }
+  } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
 });
 
-app.delete("/api/items/:id", (req, res) => {
+app.delete("/api/items/:id", async (req, res) => {
   try {
-    let items = JSON.parse(fs.readFileSync(itemsPath, "utf8"));
+    const companyId = requireCompanyId(req.query.companyId);
+    let items = await appDataStore.getCatalogItems(companyId);
     items = items.filter(i => String(i._id) !== String(req.params.id));
-    fs.writeFileSync(itemsPath, JSON.stringify(items, null, 2));
+    await appDataStore.replaceCatalogItems(companyId, items);
     res.json({ success: true });
-  } catch (error) { res.status(500).json({ error: error.message }); }
+  } catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
 });
 
-app.get("/api/items/download", (req, res) => {
+app.get("/api/items/download", async (req, res) => {
   try {
-    // Načítame položky z JSONu
-    const items = JSON.parse(fs.readFileSync(itemsPath, "utf8"));
+    const companyId = requireCompanyId(req.query.companyId);
+    const items = await appDataStore.getCatalogItems(companyId);
     
     // Vytvoríme Excel hárky z JSON dát
     const ws = xlsx.utils.json_to_sheet(items);
@@ -272,17 +1432,26 @@ app.get("/api/items/download", (req, res) => {
     const buf = xlsx.write(wb, { type: "buffer", bookType: "xlsx" });
     
     // Odošleme ako súbor na stiahnutie
-    res.setHeader("Content-Disposition", 'attachment; filename="sablona-sklad.xlsx"');
+    const requestedFileName = path.basename(String(req.query.fileName || "sablona-sklad.xlsx"));
+    const safeFileName = requestedFileName.replace(/[\\/"\r\n]/g, "-");
+    res.setHeader("Content-Disposition", `attachment; filename="${safeFileName}"`);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     res.send(buf);
   } catch (error) { 
-    res.status(500).send("Chyba pri exporte do Excelu: " + error.message); 
+    res.status(error.statusCode || 500).send("Chyba pri exporte do Excelu: " + error.message);
   }
 });
 
-app.post("/api/items/upload", upload.single('file'), (req, res) => {
+app.post("/api/items/upload", upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: "Nebol nahratý žiadny súbor." });
+    const companyId = requireCompanyId(req.body.companyId);
+    if (!hasCompanyAccess(req, companyId)) {
+      return res.status(403).json({ error: "K tejto firme nemáte pridelený prístup." });
+    }
+    if (!(await appDataStore.getCompany(companyId))) {
+      return res.status(404).json({ error: "Vybraná firma neexistuje." });
+    }
     
     // Načítame Excel priamo z pamäte (buffer)
     const workbook = xlsx.read(req.file.buffer, { type: "buffer" });
@@ -303,63 +1472,92 @@ app.post("/api/items/upload", upload.single('file'), (req, res) => {
       };
     });
 
-    // Prepíšeme JSON súbor novými dátami z Excelu
-    fs.writeFileSync(itemsPath, JSON.stringify(cleanItems, null, 2));
+    await appDataStore.replaceCatalogItems(companyId, cleanItems);
     
     res.json({ success: true, message: `Súbor bol úspešne naimportovaný. V systéme je teraz ${cleanItems.length} položiek.` });
   } catch (error) { 
-    res.status(500).json({ error: "Chyba pri nahrávaní súboru: " + error.message }); 
+    res.status(error.statusCode || 500).json({ error: "Chyba pri nahrávaní súboru: " + error.message });
   }
 });
 
 // --- KLIENTI A FIRMY ---
 const clientsPath = path.join(dataDir, "clients.json");
 const companiesPath = path.join(dataDir, "companies.json");
-const itemsPath = path.join(dataDir, "items.json");
-if (!fs.existsSync(itemsPath)) fs.writeFileSync(itemsPath, "[]");
-if (!fs.existsSync(clientsPath)) fs.writeFileSync(clientsPath, "[]");
-if (!fs.existsSync(companiesPath)) fs.writeFileSync(companiesPath, "[]");
 
-app.get("/api/clients", (req, res) => res.json(JSON.parse(fs.readFileSync(clientsPath, "utf8"))));
-app.post("/api/clients", (req, res) => {
-  const clients = JSON.parse(fs.readFileSync(clientsPath, "utf8"));
+app.get("/api/clients", async (req, res) => {
+  try {
+    const clients = await appDataStore.getClients();
+    const allowedCompanyIds = getUserCompanyIds(req.session.user, runtimeSettings);
+    res.json(isAdminRequest(req)
+      ? clients
+      : clients
+        .filter((client) => canAccessClient(client, allowedCompanyIds))
+        .map((client) => ({
+          ...client,
+          allowedCompanies: normalizeCompanyIds(client.allowedCompanies)
+            .filter((companyId) => allowedCompanyIds.includes(companyId)),
+          fakturujIds: client.fakturujIds
+            && Object.values(client.fakturujIds).some((value) => value && typeof value === "object")
+            ? Object.fromEntries(
+              Object.entries(client.fakturujIds)
+                .filter(([companyId]) => allowedCompanyIds.includes(String(companyId))),
+            )
+            : client.fakturujIds,
+        })));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+app.post("/api/clients", async (req, res) => {
   req.body.id = Date.now().toString();
-  clients.push(req.body);
-  fs.writeFileSync(clientsPath, JSON.stringify(clients, null, 2));
+  await appDataStore.saveClient(req.body);
   res.json({ success: true, client: req.body });
 });
-app.put("/api/clients/:id", (req, res) => {
-  let clients = JSON.parse(fs.readFileSync(clientsPath, "utf8"));
-  const index = clients.findIndex(c => String(c.id) === String(req.params.id));
-  if (index !== -1) {
-    clients[index] = { ...clients[index], ...req.body };
-    fs.writeFileSync(clientsPath, JSON.stringify(clients, null, 2));
+app.put("/api/clients/:id", async (req, res) => {
+  const clients = await appDataStore.getClients();
+  const client = clients.find(c => String(c.id) === String(req.params.id));
+  if (client) {
+    await appDataStore.saveClient({ ...client, ...req.body, id: String(req.params.id) });
     res.json({ success: true });
   } else res.status(404).json({ error: "Nenájdené" });
 });
-app.delete("/api/clients/:id", (req, res) => {
+app.delete("/api/clients/:id", async (req, res) => {
   try {
-    let clients = JSON.parse(fs.readFileSync(clientsPath, "utf8"));
-    clients = clients.filter(c => String(c.id) !== String(req.params.id));
-    fs.writeFileSync(clientsPath, JSON.stringify(clients, null, 2));
+    await appDataStore.deleteClient(req.params.id);
     res.json({ success: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.get("/api/companies", (req, res) => res.json(JSON.parse(fs.readFileSync(companiesPath, "utf8"))));
-app.post("/api/companies", (req, res) => {
-  const companies = JSON.parse(fs.readFileSync(companiesPath, "utf8"));
-  req.body.id = Date.now().toString();
-  companies.push(req.body);
-  fs.writeFileSync(companiesPath, JSON.stringify(companies, null, 2));
-  res.json({ success: true, company: req.body });
+app.get("/api/companies", async (req, res) => {
+  try {
+    const companies = await appDataStore.getCompanies();
+    res.json(filterCompaniesForUser(
+      companies,
+      req.session.user,
+      runtimeSettings,
+      isAdminRequest(req),
+    ));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
 });
-app.put("/api/companies/:id", (req, res) => {
-  let companies = JSON.parse(fs.readFileSync(companiesPath, "utf8"));
-  const index = companies.findIndex(c => String(c.id) === String(req.params.id));
-  if (index !== -1) {
-    companies[index] = { ...companies[index], ...req.body };
-    fs.writeFileSync(companiesPath, JSON.stringify(companies, null, 2));
+app.post("/api/companies", async (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(403).json({ error: "Novú firmu môže vytvoriť iba Administrátor." });
+  }
+  const company = { ...req.body, id: Date.now().toString() };
+  const validation = normalizeCompanyVatSettings(company);
+  if (validation.error) return res.status(400).json({ error: validation.error });
+  await appDataStore.saveCompany(validation.company);
+  res.json({ success: true, company: validation.company });
+});
+app.put("/api/companies/:id", async (req, res) => {
+  const company = await appDataStore.getCompany(req.params.id);
+  if (company) {
+    const updatedCompany = { ...company, ...req.body, id: String(req.params.id) };
+    const validation = normalizeCompanyVatSettings(updatedCompany);
+    if (validation.error) return res.status(400).json({ error: validation.error });
+    await appDataStore.saveCompany(validation.company);
     res.json({ success: true });
   } else res.status(404).json({ error: "Nenájdené" });
 });
@@ -376,11 +1574,254 @@ app.get("/api/documents/years", (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+async function getMaximumDocumentSequence(companyId, numbering) {
+  let maxNumber = 0;
+  const considerNumber = (value) => {
+    const sequence = numbering.extract(value);
+    if (sequence !== null) maxNumber = Math.max(maxNumber, sequence);
+  };
+
+  const documentsDir = path.join(dataDir, "documents");
+  const directories = fs.existsSync(documentsDir)
+    ? [
+        documentsDir,
+        ...fs.readdirSync(documentsDir, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => path.join(documentsDir, entry.name)),
+      ]
+    : [];
+  for (const directory of directories) {
+    const files = fs.readdirSync(directory, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && path.extname(entry.name).toLowerCase() === ".xml");
+    for (const file of files) {
+      const filePath = path.join(directory, file.name);
+      let document;
+      try {
+        document = new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document;
+      } catch {
+        throw new Error(`Číslovanie nemožno bezpečne určiť; poškodený XML súbor ${file.name}.`);
+      }
+      if (document && String(document.companyId) === String(companyId)) {
+        considerNumber(document.number);
+        considerNumber(document.remoteNumber);
+      }
+    }
+  }
+
+  const databaseNumbers = await documentStore.getCompanyDocumentNumbers(companyId);
+  databaseNumbers.forEach(considerNumber);
+  return maxNumber;
+}
+
+async function getNextLocalDocumentNumber(companyId, type, issueDateStr, settings) {
+  const cSet = settings.perCompany?.[companyId] || {};
+  const numbering = createNumberingSequence(type, issueDateStr, cSet);
+  let maxNumber = await getMaximumDocumentSequence(companyId, numbering);
+  const counterYear = numbering.year;
+  const databaseCounter = await appDataStore.getCounter(companyId, type, counterYear);
+  const nextNumber = getNextSequenceValue(maxNumber, databaseCounter);
+  await appDataStore.reserveCounter(companyId, type, counterYear, nextNumber);
+  return numbering.formatNumber(nextNumber);
+}
+
+function getDocumentNumberingType(doc) {
+  const configuredType = String(doc.docType || "").trim().toUpperCase();
+  const number = String(doc.number || "");
+  const inferredType = ["DDP", "DP", "VF", "FA", "PP", "ZP", "CP", "DL", "OBJ"]
+    .find((type) => number.includes(type));
+  const type = configuredType || inferredType;
+  if (!type) return null;
+  return type === "FA" || type === "VF" ? "PP" : type;
+}
+
+async function reconcileNumberingAfterDelete(doc) {
+  const companyId = String(doc.companyId || "");
+  const type = getDocumentNumberingType(doc);
+  if (!companyId || !type) return;
+
+  const issueDate = String(doc.issueDate || doc.date || "").slice(0, 10);
+  const companySettings = runtimeSettings.perCompany?.[companyId] || {};
+  const numbering = createNumberingSequence(type, issueDate, companySettings);
+  const currentCounter = await appDataStore.getCounter(companyId, type, numbering.year);
+  if (currentCounter < 1) return;
+
+  const highestRemainingNumber = await getMaximumDocumentSequence(companyId, numbering);
+  const counterAfterDelete = getCounterAfterDelete(currentCounter, highestRemainingNumber);
+  if (counterAfterDelete === currentCounter) return;
+
+  const updated = await appDataStore.setCounterIfUnchanged(
+    companyId,
+    type,
+    numbering.year,
+    currentCounter,
+    counterAfterDelete,
+  );
+  if (updated) {
+    appDataStore.clearLegacyCounterForSequence(dataDir, companyId, type);
+  }
+}
+
 // --- ULOŽENIE DOKUMENTU SO ZÁMKOM DODÁVATEĽA ---
-app.post("/api/save-document", (req, res) => {
+function remoteQuotationContent(document) {
+  let items = document.items?.item || [];
+  if (!Array.isArray(items)) items = [items];
+
+  const dateValue = (value) => {
+    const timestamp = value ? new Date(value).getTime() : null;
+    return Number.isFinite(timestamp) ? timestamp : null;
+  };
+
+  return JSON.stringify({
+    issueDate: dateValue(document.issueDate),
+    dueDate: dateValue(document.validUntil),
+    note: String(document.note || ""),
+    items: items.map((item) => ({
+      name: String(item.description || ""),
+      quantity: Number(item.quantity) || 0,
+      unit: String(item.unit || "ks"),
+      price: Number(item.price) || 0,
+      vatRate: Number(item.vat) || 0,
+      discount: Number(item.discount) || 0,
+    })),
+  });
+}
+
+function hasRemoteQuotationChanges(savedDocument, updatedDocument) {
+  return remoteQuotationContent(savedDocument) !== remoteQuotationContent(updatedDocument);
+}
+
+app.post("/api/save-document", async (req, res) => {
   try {
-    const { type, data } = req.body;
+    const { type, data } = req.body || {};
+    const normalizedType = String(type || "").toUpperCase();
+    if (!data || typeof data !== "object") {
+      return res.status(400).json({ error: "Chýbajú údaje dokumentu." });
+    }
+    if (!data.companyId) {
+      return res.status(400).json({ error: "Vyberte firmu pre dokument." });
+    }
+    if (!hasCompanyAccess(req, data.companyId)) {
+      return res.status(403).json({ error: "K tejto firme nemáte pridelený prístup." });
+    }
+
+    if (normalizedType === "DP") {
+      const parentDocumentId = String(data.parentDocument || "");
+      const sourceDocument = readLocalXmlDocument(parentDocumentId);
+      if (!sourceDocument) {
+        return res.status(404).json({ error: "Pôvodná lokálna faktúra sa nenašla." });
+      }
+      const canonicalParentId = `${sourceDocument.companyId}_${sourceDocument.number}`;
+      if (parentDocumentId !== canonicalParentId) {
+        return res.status(400).json({ error: "Odkaz na pôvodnú faktúru nie je platný." });
+      }
+
+      if (data.documentNumber) {
+        const existingCreditNote = readLocalXmlDocument(data.documentNumber);
+        if (String(existingCreditNote?.docType || "").toUpperCase() !== "DP"
+          || String(existingCreditNote.parentDocument || "") !== canonicalParentId) {
+          return res.status(409).json({ error: "Uložený dobropis už nie je naviazaný na túto faktúru." });
+        }
+      }
+
+      data.parentDocument = canonicalParentId;
+      try {
+        const validation = validateCreditNote(
+          sourceDocument,
+          data,
+          listCreditNotesForParent(canonicalParentId, data.documentNumber),
+        );
+        data.summary = {
+          ...(data.summary && typeof data.summary === "object" ? data.summary : {}),
+          subtotal: `${validation.subtotal.toFixed(2)} €`,
+          discountTotal: `${validation.discountTotal.toFixed(2)} €`,
+          vatTotal: `${validation.vatTotal.toFixed(2)} €`,
+          grandTotal: `${validation.creditTotal.toFixed(2)} €`,
+          advancePayment: null,
+          advanceRequested: null,
+        };
+        data.creditNoteReference = sourceDocument.number;
+      } catch (error) {
+        if (error instanceof RangeError) return res.status(400).json({ error: error.message });
+        throw error;
+      }
+      data.docType = "DP";
+      data.type = "Dobropis";
+      data.remoteId = null;
+      data.remoteNumber = null;
+      data.remoteStatus = "OPEN";
+      data.isPaid = false;
+      data.isLocked = false;
+    }
+
     const issueDateStr = data.issueDate || new Date().toISOString().split("T")[0];
+    if (!data.documentNumber) {
+      const company = await appDataStore.getCompany(data.companyId);
+      if (!company) return res.status(404).json({ error: "Vybraná firma sa nenašla." });
+      if (!isVatPayerType(company.vatPayerType)) {
+        return res.status(400).json({
+          error: "Najprv nastavte DPH status firmy v časti Moje firmy.",
+        });
+      }
+
+      const vatPayerType = String(company.vatPayerType).toUpperCase();
+      const companySnapshot = data.companySnapshot && typeof data.companySnapshot === "object"
+        ? data.companySnapshot
+        : {};
+      data.companySnapshot = {
+        ...company,
+        ...companySnapshot,
+        vatPayerType,
+        vatTaxPeriod: vatPayerType === "VAT_PAYER" ? company.vatTaxPeriod || null : null,
+      };
+      let items = data.items?.item || [];
+      if (!Array.isArray(items)) items = [items];
+      if (!isVatPayer(data.companySnapshot)
+        && items.some((item) => Number(item?.vat ?? item?.vatRate ?? 0) > 0)) {
+        return res.status(400).json({
+          error: "Firma nie je platiteľom DPH. Položky nového dokladu musia mať sadzbu DPH 0 %.",
+        });
+      }
+    }
+
+    if (type === "CP") {
+      if (data.documentNumber) {
+        const existingDocument = await documentStore.getByRouteId(data.documentNumber);
+        if (existingDocument
+          && String(existingDocument.companyId) !== String(data.companyId)) {
+          return res.status(403).json({ error: "Dokument patrí inej firme." });
+        }
+        if (existingDocument?.remoteId) {
+          if (LOCKED_QUOTATION_STATES.has(String(existingDocument.remoteStatus || "").toUpperCase())) {
+            return res.status(409).json({
+              error: "Cenová ponuka je schválená alebo už fakturovaná; jej obsah nemožno upraviť.",
+            });
+          }
+          if (String(existingDocument.clientId) !== String(data.clientId)) {
+            return res.status(409).json({
+              error: "Odberateľa cenovej ponuky odoslanej do Fakturuj.si nemožno zmeniť.",
+            });
+          }
+          data.remoteChangesPending = Boolean(
+            existingDocument.remoteChangesPending === true
+            || existingDocument.remoteChangesPending === "true"
+            || hasRemoteQuotationChanges(existingDocument, data),
+          );
+        } else {
+          delete data.remoteChangesPending;
+        }
+      }
+      const apiMode = getFakturujApiMode(data.companyId);
+      const localNumber = !apiMode.enabled && !data.documentNumber
+        ? await getNextLocalDocumentNumber(String(data.companyId), "CP", issueDateStr, runtimeSettings)
+        : null;
+      const result = await documentStore.saveQuotation(
+        data,
+        req.session.user ? req.session.user.name : "Neznámy",
+        localNumber,
+      );
+      return res.json({ success: true, ...result });
+    }
+
     const issueYear = issueDateStr.split("-")[0];
     const docsDir = path.join(dataDir, "documents", issueYear);
     if (!fs.existsSync(docsDir)) fs.mkdirSync(docsDir, { recursive: true });
@@ -391,7 +1832,45 @@ app.post("/api/save-document", (req, res) => {
       const parser = new XMLParser();
       const jsonObj = parser.parse(fs.readFileSync(filePath, "utf8"));
       
-      if (jsonObj.document.isLocked === true || jsonObj.document.isLocked === "true") {
+      const savedDocument = jsonObj.document;
+      if (isRemoteInvoiceContentLocked(savedDocument)) {
+        return res.status(409).json({
+          error: "Vyúčtovacia faktúra už bola vytvorená vo Fakturuj.si. Jej obsah neupravujte; vystavte samostatný opravný doklad s odkazom na pôvodnú faktúru.",
+        });
+      }
+      if (String(savedDocument.docType || "").toUpperCase() === "ZP" && savedDocument.remoteId) {
+        const pendingRemoteChanges = savedDocument.remoteChangesPending === true
+          || savedDocument.remoteChangesPending === "true";
+        if (!isAdminRequest(req)) {
+          return res.status(403).json({ error: "Upraviť odoslanú zálohovú faktúru môže iba Administrátor." });
+        }
+        if (String(savedDocument.remoteStatus || "").toUpperCase() !== "CREATED" || !pendingRemoteChanges) {
+          return res.status(409).json({
+            error: "Najprv musí Administrátor vrátiť zálohovú faktúru do stavu „Vytvorená“.",
+          });
+        }
+        const apiConfig = getApiConfig(savedDocument.companyId);
+        if (!apiConfig) return res.status(400).json({ error: "Pre túto firmu nie je nastavené API Fakturuj.si." });
+        const remoteInvoice = await fetchRemoteAdvanceInvoice(savedDocument, apiConfig);
+        const paymentSummary = await documentStore.getAdvancePaymentSummary(
+          savedDocument.companyId,
+          savedDocument.number,
+        );
+        if (paymentSummary.paymentCount > 0 || paymentSummary.paidTotal > 0
+          || hasAdvanceInvoicePayments(remoteInvoice)) {
+          return res.status(409).json({
+            error: "Zálohovú faktúru s prijatou úhradou nemožno upraviť.",
+          });
+        }
+        if (String(remoteInvoice.state || "").toUpperCase() !== "CREATED") {
+          return res.status(409).json({
+            error: "Stav zálohovej faktúry vo Fakturuj.si sa zmenil. Obnovte doklad a skúste znova.",
+          });
+        }
+      }
+
+      if ((jsonObj.document.isLocked === true || jsonObj.document.isLocked === "true")
+        && !isAdminRequest(req)) {
         return res.status(403).json({ error: "Dokument je zamknutý." });
       }
       if (String(jsonObj.document.companyId) !== String(data.companyId)) {
@@ -404,72 +1883,10 @@ app.post("/api/save-document", (req, res) => {
       return res.json({ success: true, documentNumber: data.documentNumber, updated: true });
     }
 
-    let safeType = type === "FA" || type === "VF" ? "PP" : type;
+    let safeType = normalizedType === "FA" || normalizedType === "VF" ? "PP" : normalizedType;
     const companyId = data.companyId;
     
-    // NOVÉ: Získanie nastavení pre číslovanie
-    const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-    const cSet = settings.perCompany?.[companyId] || {};
-    const typeKey = safeType.toLowerCase(); // cp, zp, pp
-    const formatConfig = cSet[`numbering_${typeKey}`] || { format: "YYCCCC", prefix: safeType };
-    
-    const prefix = formatConfig.prefix || "";
-    let format = formatConfig.format || "YYCCCC";
-
-    // Nahradenie dátumových tokenov
-    const dateObj = new Date(issueDateStr);
-    const yearFull = dateObj.getFullYear().toString();
-    const yearShort = yearFull.slice(-2);
-    const month = String(dateObj.getMonth() + 1).padStart(2, "0");
-    const day = String(dateObj.getDate()).padStart(2, "0");
-
-    let resolvedFormat = format
-        .replace(/YYYY/g, yearFull)
-        .replace(/YY/g, yearShort)
-        .replace(/MM/g, month)
-        .replace(/DD/g, day);
-
-    // Zistenie poradového čísla (CCCC)
-    const counterMatch = resolvedFormat.match(/C+/);
-    let counterPrefix = resolvedFormat;
-    let counterLength = 3;
-    let counterSuffix = "";
-
-    if (counterMatch) {
-        const counterStr = counterMatch[0];
-        counterLength = counterStr.length;
-        const idx = resolvedFormat.indexOf(counterStr);
-        counterPrefix = resolvedFormat.substring(0, idx);
-        counterSuffix = resolvedFormat.substring(idx + counterLength);
-    } else {
-        resolvedFormat += "CCC";
-    }
-
-    let maxNum = 0;
-    const baseDocsDir = path.join(dataDir, "documents");
-    const allDirs = [baseDocsDir, ...fs.readdirSync(baseDocsDir).filter(f => fs.statSync(path.join(baseDocsDir, f)).isDirectory()).map(f => path.join(baseDocsDir, f))];
-    
-    const escapeRegExp = (string) => string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(`^${escapeRegExp(prefix)}${escapeRegExp(counterPrefix)}(\\d{${counterLength}})${escapeRegExp(counterSuffix)}$`);
-
-    allDirs.forEach(dir => {
-        if(!fs.existsSync(dir)) return;
-        fs.readdirSync(dir).filter(f => f.endsWith(".xml")).forEach(file => {
-            try {
-                const jsonObj = new XMLParser().parse(fs.readFileSync(path.join(dir, file), "utf8"));
-                if (jsonObj.document && String(jsonObj.document.companyId) === String(companyId)) {
-                    const match = String(jsonObj.document.number).match(regex);
-                    if (match) {
-                        const num = parseInt(match[1]);
-                        if (num > maxNum) maxNum = num;
-                    }
-                }
-            } catch (e) {}
-        });
-    });
-
-    const seqNum = (maxNum + 1).toString().padStart(counterLength, "0");
-    const documentNumber = `${prefix}${counterPrefix}${seqNum}${counterSuffix}`;
+    const documentNumber = await getNextLocalDocumentNumber(companyId, safeType, issueDateStr, runtimeSettings);
     
     // Nahradenie lomítok, aby sa nevytvárali podpriečinky v súborovom systéme
     const safeFileName = documentNumber.replace(/\//g, "-");
@@ -477,27 +1894,44 @@ app.post("/api/save-document", (req, res) => {
     const xmlObj = {
       document: { 
         number: documentNumber, 
-        docType: safeType, // NOVÉ: Uložíme si skutočný typ (CP, ZP, PP) pre frontend
-        type: safeType === "CP" ? "Cenová ponuka" : safeType === "ZP" ? "Zálohová faktúra" : "Faktúra", 
+        docType: safeType,
+        type: safeType === "CP" ? "Cenová ponuka"
+          : safeType === "ZP" ? "Zálohová faktúra"
+            : safeType === "DP" ? "Dobropis"
+              : "Faktúra",
         date: new Date().toISOString(), 
         isLocked: false, 
         createdBy: req.session.user ? req.session.user.name : "Neznámy", 
-        ...data 
+        ...data,
+        docType: safeType,
+        type: safeType === "CP" ? "Cenová ponuka"
+          : safeType === "ZP" ? "Zálohová faktúra"
+            : safeType === "DP" ? "Dobropis"
+              : "Faktúra",
+        remoteStatus: safeType === "DP" ? "OPEN" : data.remoteStatus || "CREATED",
       }
     };
 
     const fileName = `${companyId}_${safeFileName}.xml`;
     fs.writeFileSync(path.join(docsDir, fileName), new XMLBuilder({ format: true }).build(xmlObj));
     res.json({ success: true, documentNumber: `${companyId}_${documentNumber}`, updated: false });
-  } catch (error) { res.status(500).json({ error: "Nepodarilo sa uložiť dokument." }); }
+  } catch (error) {
+    const status = error instanceof documentStore.DocumentStoreError ? error.status : 500;
+    res.status(status).json({ error: error.message || "Nepodarilo sa uložiť dokument." });
+  }
 });
 
-app.get("/api/documents", (req, res) => {
+app.get("/api/documents", async (req, res) => {
   try {
     const yearParam = req.query.year || "all"; 
     const baseDocsDir = path.join(dataDir, "documents");
-    if (!fs.existsSync(baseDocsDir)) return res.json([]);
-    let documents = [];
+    let documents = await documentStore.list(String(yearParam));
+    const filterAccessibleDocuments = (entries) => {
+      if (isAdminRequest(req)) return entries;
+      const allowedCompanyIds = new Set(getUserCompanyIds(req.session.user, runtimeSettings));
+      return entries.filter((document) => allowedCompanyIds.has(String(document.companyId)));
+    };
+    if (!fs.existsSync(baseDocsDir)) return res.json(filterAccessibleDocuments(documents));
     const parser = new XMLParser();
 
     const processDir = (dirPath) => {
@@ -505,16 +1939,36 @@ app.get("/api/documents", (req, res) => {
         fs.readdirSync(dirPath).filter(f => f.endsWith(".xml")).forEach(file => {
             const doc = parser.parse(fs.readFileSync(path.join(dirPath, file), "utf8")).document;
             if (doc) {
+                const docType = doc.docType
+                  || (String(doc.number || "").includes("DDP") ? "DDP"
+                    : String(doc.number || "").includes("DP") ? "DP"
+                      : String(doc.number || "").includes("VF") ? "VF"
+                        : String(doc.number || "").includes("PP") ? "PP"
+                          : String(doc.number || "").includes("ZP") ? "ZP" : "CP");
                 documents.push({ 
                     number: doc.number, 
-                    docType: doc.docType || (doc.number.includes("PP") ? "PP" : doc.number.includes("ZP") ? "ZP" : "CP"), // OPRAVA PRE SPÄTNÚ KOMPATIBILITU
+                    docType,
                     type: doc.type, 
                     date: doc.issueDate || doc.date, 
                     createdAt: doc.date,
                     grandTotal: doc.summary?.grandTotal || "0.00 €", clientId: doc.clientId, companyId: doc.companyId, 
+                    advanceRequested: documentStore.getAdvanceInvoiceTotal(doc),
                     isLocked: doc.isLocked === true || doc.isLocked === "true", isPaid: doc.isPaid === true || doc.isPaid === "true", 
                     parentDocument: doc.parentDocument || null, createdBy: doc.createdBy || "Neznámy", 
-                    remoteStatus: doc.remoteStatus || "CREATED" 
+                    remoteStatus: doc.remoteStatus || doc.state || doc.settlement?.state || (docType === "DP" ? "OPEN" : "CREATED"),
+                    remoteId: doc.remoteId || null,
+                    remoteNumber: doc.remoteNumber || null,
+                    emailSentAt: doc.emailSentAt || null,
+                    customerDeliveryMethod: doc.customerDeliveryMethod || null,
+                    xmlDeliveryStatus: doc.xmlDeliveryStatus || null,
+                    xmlDeliveryRecipient: doc.xmlDeliveryRecipient || null,
+                    peppolStatus: doc.peppolStatus || null,
+                    remoteTaxDocumentMayExist: doc.remoteTaxDocumentMayExist === true
+                      || doc.remoteTaxDocumentMayExist === "true",
+                    remotePaidTotal: Number(doc.remotePaidTotal) || 0,
+                    taxDocumentNumber: doc.taxDocumentNumber || null,
+                    state: doc.state || null,
+                    settlement: doc.settlement || null,
                 });
             }
         });
@@ -525,38 +1979,197 @@ app.get("/api/documents", (req, res) => {
         fs.readdirSync(baseDocsDir).filter(f => fs.statSync(path.join(baseDocsDir, f)).isDirectory()).forEach(year => { processDir(path.join(baseDocsDir, year)); });
     } else { processDir(path.join(baseDocsDir, yearParam)); }
 
+    const paymentSummaries = await documentStore.listAdvancePaymentSummaries();
+    const summariesByKey = new Map(
+      paymentSummaries.map((summary) => [
+        `${summary.companyId}_${summary.advanceInvoiceNumber}`,
+        summary,
+      ]),
+    );
+    for (const doc of documents) {
+      if (doc.docType !== "ZP") continue;
+      const requestedAmount = documentStore.getAdvanceInvoiceTotal(doc);
+      const summary = summariesByKey.get(`${doc.companyId}_${doc.number}`);
+      const paidTotal = summary?.paidTotal
+        ?? ((doc.isPaid === true || doc.isPaid === "true") ? requestedAmount : 0);
+      doc.paidTotal = paidTotal;
+      doc.remainingAmount = Math.max(0, Number((requestedAmount - paidTotal).toFixed(2)));
+      if (summary?.paymentCount > 0) {
+        doc.isPaid = doc.remainingAmount <= 0.001;
+        doc.isLocked = true;
+      }
+    }
+
     documents.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime() || b.number.localeCompare(a.number));
-    res.json(documents);
+    res.json(filterAccessibleDocuments(documents));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 const getFilePath = (id) => {
   const docsDir = path.join(dataDir, "documents");
   if (!fs.existsSync(docsDir)) return null;
-  let file = fs.readdirSync(docsDir).find(f => f.endsWith(`_${id}.xml`) || f === `${id}.xml`);
+  const safeId = String(id).replace(/\//g, "-");
+  let file = fs.readdirSync(docsDir).find(f =>
+    f.endsWith(`_${id}.xml`) || f === `${id}.xml`
+    || f.endsWith(`_${safeId}.xml`) || f === `${safeId}.xml`,
+  );
   if (file) return path.join(docsDir, file);
   const years = fs.readdirSync(docsDir).filter(f => fs.statSync(path.join(docsDir, f)).isDirectory());
   for (const year of years) {
     const yearDir = path.join(docsDir, year);
-    file = fs.readdirSync(yearDir).find(f => f.endsWith(`_${id}.xml`) || f === `${id}.xml`);
+    file = fs.readdirSync(yearDir).find(f =>
+      f.endsWith(`_${id}.xml`) || f === `${id}.xml`
+      || f.endsWith(`_${safeId}.xml`) || f === `${safeId}.xml`,
+    );
     if (file) return path.join(yearDir, file);
   }
   return null;
 };
 
-app.get("/api/documents/:id", (req, res) => {
-  const filePath = getFilePath(req.params.id);
-  if (!filePath) return res.status(404).json({ error: "Nenájdené" });
-  res.json(new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document);
+async function renderDocumentPdf(documentId, companyId, cookieHeader) {
+  const browser = await puppeteer.launch({ headless: "new" });
+  try {
+    const page = await browser.newPage();
+    if (cookieHeader) {
+      const cookies = cookieHeader.split(";").map((cookie) => {
+        const [name, ...rest] = cookie.trim().split("=");
+        return { name, value: rest.join("="), url: `http://localhost:${PORT}` };
+      });
+      await page.setCookie(...cookies);
+    }
+
+    const pdfUrl = `http://localhost:${PORT}/quotation.html?id=${encodeURIComponent(documentId)}`
+      + `&companyId=${encodeURIComponent(companyId)}&generate_pdf=true`;
+    await page.goto(pdfUrl, { waitUntil: "domcontentloaded", timeout: 20000 });
+    await page.emulateMediaType("print");
+    await page.waitForFunction("window.isPdfReady === true", { timeout: 15000 });
+    return Buffer.from(await page.pdf({
+      format: "A4",
+      printBackground: true,
+      margin: { top: "15mm", bottom: "15mm", left: "15mm", right: "15mm" },
+    }));
+  } finally {
+    await browser.close();
+  }
+}
+
+app.get("/api/documents/:id", async (req, res) => {
+  try {
+    const databaseDocument = await documentStore.getByRouteId(req.params.id);
+    if (databaseDocument) {
+      await addRemoteAdvanceInvoiceStatus(databaseDocument);
+      if (String(databaseDocument.docType || "").toUpperCase() === "ZP") {
+        Object.assign(databaseDocument, documentStore.getAdvanceInvoiceAmounts(databaseDocument));
+      }
+      return res.json(databaseDocument);
+    }
+
+    const filePath = getFilePath(req.params.id);
+    if (!filePath) return res.status(404).json({ error: "Nenájdené" });
+    const doc = new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document;
+    const docType = doc.docType || "";
+    if (docType === "ZP") {
+      const summary = await documentStore.getAdvancePaymentSummary(doc.companyId, doc.number);
+      const requestedAmount = documentStore.getAdvanceInvoiceTotal(doc);
+      doc.paidTotal = summary.paidTotal;
+      doc.remainingAmount = Math.max(0, Number((requestedAmount - summary.paidTotal).toFixed(2)));
+      if (summary.paymentCount > 0) {
+        doc.isPaid = doc.remainingAmount <= 0.001;
+        doc.isLocked = true;
+      }
+      doc.payments = await documentStore.listAdvancePayments(doc.companyId, doc.number);
+    }
+    await addRemoteAdvanceInvoiceStatus(doc);
+    if (docType === "ZP") {
+      Object.assign(doc, documentStore.getAdvanceInvoiceAmounts(doc));
+    }
+    res.json(doc);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
-app.post("/api/documents/:id/paid", (req, res) => {
+app.get("/api/documents/:id/payment-qr", async (req, res) => {
   try {
+    const filePath = getFilePath(req.params.id);
+    if (!filePath) return res.status(404).json({ error: "Dokument sa nenašiel." });
+    const doc = new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document;
+    const docType = doc.docType
+      || (String(doc.number || "").includes("ZP") ? "ZP"
+        : String(doc.number || "").includes("VF") ? "VF"
+          : String(doc.number || "").includes("PP") ? "PP"
+            : "");
+    if (!["ZP", "PP", "VF"].includes(docType)) {
+      return res.status(400).json({ error: "Platobný QR kód je dostupný iba pre zálohové a vyúčtovacie faktúry." });
+    }
+
+    let amount;
+    if (docType === "ZP") {
+      const requestedAmount = documentStore.getAdvanceInvoiceTotal(doc);
+      const paymentSummary = await documentStore.getAdvancePaymentSummary(doc.companyId, doc.number);
+      amount = Math.max(0, Number((requestedAmount - paymentSummary.paidTotal).toFixed(2)));
+    } else {
+      amount = parseDocumentAmount(doc.remainingAmount ?? doc.summary?.grandTotal);
+      if (doc.isPaid === true || doc.isPaid === "true") amount = 0;
+    }
+    if (amount <= 0) return res.json({ available: false, warning: false, reason: "Doklad nemá zostávajúcu sumu na úhradu." });
+
+    const company = doc.companySnapshot || {};
+    const iban = String(company.iban || "").replace(/[\s-]/g, "");
+    if (!iban) {
+      return res.json({ available: false, warning: true, reason: "QR kód sa nedá vytvoriť: v údajoch dodávateľa chýba IBAN." });
+    }
+    const currency = String(doc.currency || "EUR").toUpperCase();
+    if (currency !== "EUR") {
+      return res.json({ available: false, warning: true, reason: `QR platba PAY by square podporuje v tomto doklade menu EUR; doklad je v mene ${currency}.` });
+    }
+
+    const companySettings = runtimeSettings.perCompany?.[String(doc.companyId)] || {};
+    const variableSymbol = doc.variableSymbol || String(doc.number || "").replace(/\D/g, "");
+    const dueDate = String(doc.validUntil || "").slice(0, 10);
+    const { dataUrl } = await generatePaymentQr({
+      amount,
+      beneficiaryName: company.name,
+      iban,
+      variableSymbol,
+      constantSymbol: companySettings.constantSymbol || "0008",
+      specificSymbol: doc.specificSymbol,
+      paymentDueDate: /^\d{4}-\d{2}-\d{2}$/.test(dueDate) ? dueDate : undefined,
+      paymentNote: `Faktúra ${doc.number}`,
+    });
+    res.json({ available: true, dataUrl });
+  } catch (error) {
+    res.status(422).json({ error: `Platobný QR kód sa nepodarilo vytvoriť: ${error.message}` });
+  }
+});
+
+app.post("/api/documents/:id/paid", async (req, res) => {
+  try {
+    const databaseDocument = await documentStore.getByRouteId(req.params.id);
+    if (databaseDocument) {
+      return res.status(400).json({ error: "Cenovú ponuku nemožno označiť ako uhradenú." });
+    }
+
     const filePath = getFilePath(req.params.id);
     if (!filePath) return res.status(404).json({ error: "Nenájdené" });
     const parser = new XMLParser(); const builder = new XMLBuilder({ format: true });
     const jsonObj = parser.parse(fs.readFileSync(filePath, "utf8"));
-    const isAdmin = (req.session.user && req.session.user.isAdmin) || req.body.adminPassword === process.env.ADMIN_PASSWORD;
+    if (jsonObj.document.docType === "DDP") {
+      return res.status(400).json({ error: "Daňový doklad k prijatej platbe nemožno označiť ako zaplatený." });
+    }
+    if (jsonObj.document.docType === "ZP") {
+      const summary = await documentStore.getAdvancePaymentSummary(
+        jsonObj.document.companyId,
+        jsonObj.document.number,
+      );
+      if (req.body.paid === true || req.body.paid === "true") {
+        return res.status(400).json({ error: "Úhradu zálohovej faktúry zaevidujte cez novú platbu." });
+      }
+      if (summary.paidTotal > 0) {
+        return res.status(409).json({ error: "Zaevidovanú platbu nemožno odstrániť. Opravte ju účtovným dokladom." });
+      }
+    }
+    const isAdmin = isAdminRequest(req);
     if (!isAdmin && (jsonObj.document.isPaid === true || jsonObj.document.isPaid === "true") && req.body.paid === false) {
       return res.status(403).json({ error: "Zaplatený doklad nemožno odomknúť bez administrátorského hesla." });
     }
@@ -583,13 +2196,332 @@ app.post("/api/documents/:id/paid", (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-app.post("/api/documents/:id/lock", (req, res) => {
+app.post("/api/documents/:id/payments", async (req, res) => {
+  let remotePaymentAttempted = false;
+  let remotePaymentAccepted = false;
   try {
+    const databaseDocument = await documentStore.getByRouteId(req.params.id);
+    const filePath = getFilePath(req.params.id);
+    if (!databaseDocument && !filePath) {
+      return res.status(404).json({ error: "Zálohová faktúra sa nenašla." });
+    }
+
+    const parser = new XMLParser();
+    const builder = new XMLBuilder({ format: true });
+    const doc = databaseDocument
+      || parser.parse(fs.readFileSync(filePath, "utf8")).document;
+    if (doc.docType !== "ZP") {
+      return res.status(400).json({ error: "Platby možno evidovať iba na zálohovej faktúre." });
+    }
+
+    const paymentSummary = await documentStore.getAdvancePaymentSummary(doc.companyId, doc.number);
+    const companySettings = runtimeSettings.perCompany?.[String(doc.companyId)] || {};
+    const apiMode = getFakturujApiMode(doc.companyId);
+    const apiConfig = getApiConfig(doc.companyId);
+    const isRemoteAdvanceInvoice = Boolean(doc.remoteId);
+    if (isRemoteAdvanceInvoice && (!apiMode.enabled || !apiConfig)) {
+      return res.status(409).json({
+        error: "Táto zálohová faktúra je synchronizovaná s Fakturuj.si, ale API je vypnuté. Platbu nemožno bezpečne zaevidovať iba lokálne.",
+      });
+    }
+    if (isRemoteAdvanceInvoice && companySettings.testMode !== false) {
+      return res.status(400).json({
+        error: "Zaevidovanie platby do Fakturuj.si je zablokované v testovacom režime.",
+      });
+    }
+    if (!isRemoteAdvanceInvoice && apiMode.enabled && companySettings.testMode === false) {
+      return res.status(409).json({
+        error: "Najskôr synchronizujte zálohovú faktúru s Fakturuj.si. Platbu treba zaevidovať pri vzdialenom doklade, aby sa nevytvorilo duplicitné DDP.",
+      });
+    }
+
+    const requestId = String(req.body?.requestId || crypto.randomUUID());
+    const paymentDate = String(req.body?.paymentDate || "");
+    const amount = Number(req.body?.amount);
+    const vatPayer = isVatPayer(doc.companySnapshot);
+    const canIssueTaxDocument = canIssueAdvancePaymentTaxDocument(doc.companySnapshot);
+    const existing = await documentStore.getAdvancePaymentByRequestId(requestId);
+    const localPayments = await documentStore.listAdvancePayments(doc.companyId, doc.number);
+    let remotePayment = null;
+    let invoiceTotal = Number(paymentSummary.invoiceTotal) > 0
+      ? Number(paymentSummary.invoiceTotal)
+      : documentStore.getAdvanceInvoiceTotal(doc);
+    let taxDocumentNumber = null;
+
+    if (isRemoteAdvanceInvoice) {
+      const localOnlyPayment = localPayments.find((payment) =>
+        payment.metadata?.source !== "fakturuj"
+        || !payment.metadata?.remotePaymentId,
+      );
+      if (localOnlyPayment) {
+        return res.status(409).json({
+          error: "Táto zálohová faktúra má staršie lokálne evidovanú platbu. Pred synchronizáciou ďalšej platby treba zosúladiť ju s Fakturuj.si, aby nevzniklo duplicitné zaúčtovanie.",
+        });
+      }
+
+      const remoteInvoice = await fetchRemoteAdvanceInvoice(doc, apiConfig);
+      const remoteState = String(remoteInvoice.state || "").toUpperCase();
+      if (["PAID", "CANCELED", "CONVERTED_TO_INVOICE"].includes(remoteState)) {
+        return res.status(409).json({
+          error: `Fakturuj.si eviduje zálohovú faktúru v stave ${remoteState}; ďalšiu platbu nemožno zaznamenať.`,
+        });
+      }
+      const remoteTotal = parseDocumentAmount(
+        remoteInvoice.sumToPay ?? invoiceTotal,
+      );
+      const remotePaidTotal = Number.isFinite(Number(remoteInvoice.paidTotal))
+        ? Number(remoteInvoice.paidTotal)
+        : remoteInvoice.payments.reduce(
+          (total, payment) => total + Math.max(0, Number(payment.amount) || 0),
+          0,
+        );
+      if (!Number.isFinite(remoteTotal) || remoteTotal <= 0
+        || !Number.isFinite(remotePaidTotal) || remotePaidTotal < 0) {
+        return res.status(502).json({
+          error: "Fakturuj.si nevrátilo platnú sumu zálohovej faktúry a doterajších úhrad.",
+        });
+      }
+      invoiceTotal = remoteTotal;
+
+      const paymentRequest = buildAdvancePaymentRequest(doc.remoteId, {
+        amount,
+        paymentDate,
+        requestId,
+      });
+      let paymentResponse;
+      try {
+        remotePaymentAttempted = true;
+        paymentResponse = await axios.post(
+          `${apiConfig.url.replace(/\/$/, "")}${paymentRequest.path}`,
+          paymentRequest.body,
+          {
+            headers: {
+              Authorization: `Bearer ${apiConfig.key}`,
+              "Content-Type": "application/json",
+              "Idempotency-Key": paymentRequest.idempotencyKey,
+            },
+            timeout: 30000,
+          },
+        );
+        remotePaymentAccepted = true;
+        remotePayment = parseAdvancePaymentResponse(paymentResponse.data);
+      } catch (error) {
+        const upstreamData = error.response?.data;
+        const message = upstreamData
+          ? (typeof upstreamData === "string"
+            ? upstreamData
+            : upstreamData.message || upstreamData.error || JSON.stringify(upstreamData))
+          : error.message;
+        const upstreamStatus = Number(error.response?.status);
+        const status = upstreamStatus >= 400 && upstreamStatus < 500 ? upstreamStatus : 502;
+        return res.status(status).json({
+          error: `Platbu sa nepodarilo potvrdiť vo Fakturuj.si: ${message}`,
+          retryWithSameRequestId: remotePaymentAttempted
+            && (!error.response || error.response.status >= 500),
+        });
+      }
+      taxDocumentNumber = null;
+    } else {
+      if (!Number.isFinite(invoiceTotal) || invoiceTotal <= 0) {
+        return res.status(400).json({ error: "Zálohová faktúra nemá platnú sumu." });
+      }
+      const autoIssueTaxDocument = shouldAutomaticallyIssueAdvancePaymentTaxDocument(
+        doc.companySnapshot,
+        companySettings,
+      );
+      if (autoIssueTaxDocument) {
+        if (!doc.companySnapshot?.name || !doc.clientSnapshot?.name) {
+          return res.status(400).json({ error: "Na vytvorenie DDP chýba uložená snímka firmy alebo zákazníka." });
+        }
+        getAdvanceInvoiceTaxItems(doc);
+      }
+      const issueDate = new Date().toISOString().slice(0, 10);
+      taxDocumentNumber = existing?.taxDocumentNumber
+        || (autoIssueTaxDocument
+          ? await getNextLocalDocumentNumber(String(doc.companyId), "DDP", issueDate, runtimeSettings)
+          : null);
+    }
+
+    const recorded = await documentStore.recordAdvancePayment({
+      companyId: doc.companyId,
+      advanceInvoiceNumber: doc.number,
+      invoiceTotal,
+      amount,
+      paymentDate,
+      requestId,
+      taxDocumentNumber,
+      metadata: {
+        source: isRemoteAdvanceInvoice ? "fakturuj" : "local",
+        ...(remotePayment ? { remotePaymentId: remotePayment.paymentId } : {}),
+        createdBy: req.session.user?.name || "Neznámy",
+      },
+    });
+
+    const payment = recorded.payment;
+    let taxDocumentId = null;
+    if (payment.taxDocumentNumber && !isRemoteAdvanceInvoice) {
+      taxDocumentId = persistAdvancePaymentTaxDocument(
+        doc,
+        payment,
+        payment.taxDocumentNumber,
+        vatPayer,
+      );
+    }
+
+    const paidTotal = remotePayment?.paidTotal ?? recorded.paidTotal;
+    const remainingAmount = remotePayment?.remaining ?? recorded.remainingAmount;
+    const isPaid = remotePayment ? remotePayment.state === "PAID" : recorded.isPaid;
+    const remoteTaxDocumentMayExist = isRemoteAdvanceInvoice
+      && canIssueTaxDocument
+      && ["PAID", "PARTIALLY_PAID"].includes(remotePayment.state);
+
+    if (databaseDocument) {
+      if (remotePayment) {
+        await documentStore.updateRemoteStatus(req.params.id, remotePayment.state, {
+          paidAt: remotePayment.paidAt,
+          remoteTaxDocumentMayExist,
+        });
+      }
+    } else {
+      doc.paidTotal = paidTotal;
+      doc.remainingAmount = remainingAmount;
+      doc.isPaid = isPaid;
+      doc.isLocked = true;
+      if (remotePayment) {
+        doc.remoteStatus = remotePayment.state;
+        doc.remotePaidTotal = paidTotal;
+        doc.remoteTaxDocumentMayExist = remoteTaxDocumentMayExist;
+        doc.paidAt = remotePayment.paidAt
+          ? new Date(remotePayment.paidAt).toISOString()
+          : null;
+      } else if (isPaid) {
+        doc.paidAt = payment.paymentDate;
+      }
+      fs.writeFileSync(filePath, builder.build({ document: doc }));
+
+      const lockParentChain = (currentDoc) => {
+        if (!currentDoc.parentDocument) return;
+        const parentPath = getFilePath(currentDoc.parentDocument);
+        if (!parentPath) return;
+        const parentObj = parser.parse(fs.readFileSync(parentPath, "utf8"));
+        if (parentObj.document.isLocked !== true && parentObj.document.isLocked !== "true") {
+          parentObj.document.isLocked = true;
+          fs.writeFileSync(parentPath, builder.build(parentObj));
+        }
+        lockParentChain(parentObj.document);
+      };
+      lockParentChain(doc);
+    }
+
+    res.json({
+      success: true,
+      payment,
+      paidTotal,
+      remainingAmount,
+      isPaid,
+      state: remotePayment?.state || null,
+      paymentSynchronized: Boolean(remotePayment),
+      remoteTaxDocumentMayExist,
+      taxDocumentId,
+      taxDocumentNumber: payment.taxDocumentNumber,
+      taxDocumentGenerated: Boolean(payment.taxDocumentNumber),
+      taxDocumentPending: !isRemoteAdvanceInvoice && canIssueTaxDocument && !payment.taxDocumentNumber,
+    });
+  } catch (error) {
+    if (remotePaymentAccepted) {
+      return res.status(502).json({
+        error: `Fakturuj.si platbu prijalo, ale lokálne údaje sa nepodarilo zosúladiť: ${error.message}. Zopakujte požiadavku bez zmeny údajov, aby sa použil rovnaký identifikátor platby.`,
+        retryWithSameRequestId: true,
+      });
+    }
+    const status = error instanceof RangeError ? 400
+      : error instanceof documentStore.DocumentStoreError ? error.status : 500;
+    res.status(status).json({ error: error.message });
+  }
+});
+
+app.post("/api/documents/:id/payments/:paymentId/tax-document", async (req, res) => {
+  try {
+    const filePath = getFilePath(req.params.id);
+    if (!filePath) return res.status(404).json({ error: "Zálohová faktúra sa nenašla." });
+
+    const doc = new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document;
+    if (doc.docType !== "ZP") {
+      return res.status(400).json({ error: "DDP možno vystaviť iba k zálohovej faktúre." });
+    }
+    if (doc.remoteId) {
+      return res.status(409).json({
+        error: "Táto zálohová faktúra je synchronizovaná s Fakturuj.si. DDP musí vystaviť Fakturuj.si podľa zaznamenanej úhrady; lokálne DDP by mohlo vytvoriť duplicitný doklad.",
+      });
+    }
+    if (!canIssueAdvancePaymentTaxDocument(doc.companySnapshot)) {
+      return res.status(403).json({ error: "DDP k prijatej platbe môže vystaviť iba platiteľ DPH." });
+    }
+    if (!doc.companySnapshot?.name || !doc.clientSnapshot?.name) {
+      return res.status(400).json({ error: "Na vytvorenie DDP chýba uložená snímka firmy alebo zákazníka." });
+    }
+
+    const payments = await documentStore.listAdvancePayments(doc.companyId, doc.number);
+    const payment = payments.find((entry) => String(entry.id) === String(req.params.paymentId));
+    if (!payment) return res.status(404).json({ error: "Platba sa nenašla." });
+    getAdvanceInvoiceTaxItems(doc);
+
+    const issueDate = new Date().toISOString().slice(0, 10);
+    const requestedNumber = payment.taxDocumentNumber
+      || await getNextLocalDocumentNumber(String(doc.companyId), "DDP", issueDate, runtimeSettings);
+    const assignedPayment = await documentStore.assignAdvancePaymentTaxDocument({
+      companyId: doc.companyId,
+      advanceInvoiceNumber: doc.number,
+      paymentId: payment.id,
+      taxDocumentNumber: requestedNumber,
+    });
+    const taxDocumentId = persistAdvancePaymentTaxDocument(
+      doc,
+      assignedPayment,
+      assignedPayment.taxDocumentNumber,
+      true,
+    );
+
+    res.json({
+      success: true,
+      taxDocumentId,
+      taxDocumentNumber: assignedPayment.taxDocumentNumber,
+    });
+  } catch (error) {
+    const status = error instanceof documentStore.DocumentStoreError ? error.status : 500;
+    res.status(status).json({ error: error.message });
+  }
+});
+
+app.post("/api/documents/:id/lock", async (req, res) => {
+  try {
+    const databaseDocument = await documentStore.getByRouteId(req.params.id);
+    if (databaseDocument) {
+      const isAdmin = isAdminRequest(req);
+      if (!isAdmin && databaseDocument.isLocked && req.body.lock === false) {
+        return res.status(403).json({ error: "Zamknutý dokument môže odomknúť iba administrátor." });
+      }
+      await documentStore.setLocked(req.params.id, req.body.lock);
+      return res.json({ success: true });
+    }
+
     const filePath = getFilePath(req.params.id);
     if (!filePath) return res.status(404).json({ error: "Nenájdené" });
     const parser = new XMLParser(); const builder = new XMLBuilder({ format: true });
     const jsonObj = parser.parse(fs.readFileSync(filePath, "utf8"));
-    const isAdmin = (req.session.user && req.session.user.isAdmin) || req.body.adminPassword === process.env.ADMIN_PASSWORD;
+    if (jsonObj.document.docType === "DDP" && req.body.lock === false) {
+      return res.status(409).json({ error: "Vystavený daňový doklad nemožno odomknúť." });
+    }
+    if (jsonObj.document.docType === "ZP" && req.body.lock === false) {
+      const summary = await documentStore.getAdvancePaymentSummary(
+        jsonObj.document.companyId,
+        jsonObj.document.number,
+      );
+      if (summary.paidTotal > 0) {
+        return res.status(409).json({ error: "Zálohovú faktúru s evidovanými platbami nemožno odomknúť." });
+      }
+    }
+    const isAdmin = isAdminRequest(req);
     if (!isAdmin && (jsonObj.document.isPaid === true || jsonObj.document.isPaid === "true") && req.body.lock === false) {
       return res.status(403).json({ error: "Zaplatený doklad nemožno odomknúť bez administrátorského hesla." });
     }
@@ -599,52 +2531,465 @@ app.post("/api/documents/:id/lock", (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+app.post("/api/documents/:id/payment", async (req, res) => {
+  try {
+    const databaseDocument = await documentStore.getByRouteId(req.params.id);
+    if (databaseDocument) {
+      return res.status(400).json({ error: "Platby týmto spôsobom podporujú iba vyúčtovacie faktúry." });
+    }
+
+    const filePath = getFilePath(req.params.id);
+    if (!filePath) return res.status(404).json({ error: "Nenájdené" });
+
+    const parser = new XMLParser();
+    const builder = new XMLBuilder({ format: true });
+    const jsonObj = parser.parse(fs.readFileSync(filePath, "utf8"));
+    const doc = jsonObj.document;
+    const docType = String(doc.docType || "").toUpperCase()
+      || (String(doc.number || "").includes("VF") ? "VF"
+        : String(doc.number || "").includes("PP") ? "PP"
+          : "");
+    if (!["PP", "VF"].includes(docType) || !doc.remoteId) {
+      return res.status(409).json({
+        error: "Platbu možno synchronizovať iba pre vyúčtovaciu faktúru vytvorenú vo Fakturuj.si.",
+      });
+    }
+
+    const paymentDate = String(req.body?.date || "");
+    const paidAt = /^\d{4}-\d{2}-\d{2}$/.test(paymentDate)
+      ? Date.parse(`${paymentDate}T00:00:00.000Z`)
+      : NaN;
+    if (!Number.isSafeInteger(paidAt) || paidAt < 946684800000
+      || new Date(paidAt).toISOString().slice(0, 10) !== paymentDate) {
+      return res.status(400).json({ error: "Zadajte platný dátum prijatia platby." });
+    }
+
+    const paymentMethod = String(req.body?.paymentMethod || "").toUpperCase();
+    const bankAccountIban = String(req.body?.bankAccountIban || "").trim();
+    const reference = String(req.body?.reference || "").trim();
+    const idempotencyKey = String(req.body?.idempotencyKey || "").trim();
+    if (!/^[A-Z0-9._:-]{1,128}$/i.test(idempotencyKey)) {
+      return res.status(400).json({ error: "Chýba platný idempotency kľúč pre bezpečné zaevidovanie platby." });
+    }
+    if (paymentMethod === "BANK_TRANSFER" && !bankAccountIban) {
+      return res.status(400).json({ error: "Pri bankovom prevode vyberte účet, na ktorý platba prišla." });
+    }
+
+    const apiConfig = getApiConfig(doc.companyId);
+    if (!apiConfig) return res.status(400).json({ error: "Pre túto firmu nie je nastavené API Fakturuj.si." });
+
+    const remoteInvoice = await fetchRemoteInvoice(doc, apiConfig);
+    const remoteState = String(remoteInvoice.state || "").toUpperCase();
+    if (["PAID", "CANCELED"].includes(remoteState)) {
+      return res.status(409).json({ error: "Fakturuj.si už eviduje faktúru ako zaplatenú alebo stornovanú." });
+    }
+    const amount = getInvoiceRemainingAmount(remoteInvoice);
+    if (amount <= 0) {
+      return res.status(409).json({ error: "Fakturuj.si neeviduje žiadnu zostávajúcu sumu na úhradu." });
+    }
+
+    const paymentRequest = buildRemotePaymentRequest(docType, doc.remoteId, {
+      amount,
+      date: paidAt,
+      paymentMethod,
+      bankAccountIban: paymentMethod === "BANK_TRANSFER" ? bankAccountIban : "",
+      reference,
+    });
+    const response = await axios.post(
+      `${apiConfig.url.replace(/\/$/, "")}${paymentRequest.path}`,
+      paymentRequest.body,
+      {
+        headers: {
+          Authorization: `Bearer ${apiConfig.key}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKey,
+        },
+        timeout: 30000,
+      },
+    );
+    const remotePayment = response.data?.data || response.data;
+    const remoteStatus = String(remotePayment.state || "").toUpperCase();
+    if (!["PAID", "PARTIALLY_PAID"].includes(remoteStatus)) {
+      throw new Error("Fakturuj.si nevrátilo platný stav faktúry po zaevidovaní úhrady.");
+    }
+
+    doc.remoteStatus = remoteStatus;
+    doc.isPaid = remoteStatus === "PAID";
+    doc.paidAt = remotePayment.paidAt || null;
+    doc.remotePaymentDetails = {
+      paymentId: remotePayment.id || "",
+      amount,
+      date: paymentDate,
+      paymentMethod,
+      bankAccountIban: paymentMethod === "BANK_TRANSFER" ? bankAccountIban : "",
+      reference,
+    };
+    fs.writeFileSync(filePath, builder.build(jsonObj));
+    res.json({ success: true, state: remoteStatus });
+  } catch (err) {
+    const status = err instanceof RangeError ? 400
+      : err instanceof documentStore.DocumentStoreError ? err.status
+        : err.response ? 502 : 500;
+    const upstreamData = err.response?.data;
+    const message = upstreamData
+      ? (typeof upstreamData === "string" ? upstreamData : upstreamData.message || upstreamData.error || JSON.stringify(upstreamData))
+      : err.message;
+    res.status(status).json({ error: message });
+  }
+});
+
 app.post("/api/documents/:id/state", async (req, res) => {
   try {
-    const { state } = req.body;
+    const { state, paidAt } = req.body;
+    const databaseDocument = await documentStore.getByRouteId(req.params.id);
+    if (databaseDocument) {
+      const docType = databaseDocument.docType || "CP";
+      if (docType === "ZP" && ["PAID", "PARTIALLY_PAID"].includes(state)) {
+        return res.status(409).json({
+          error: "Skutočnú úhradu zálohovej faktúry zaevidujte cez „Zaevidovať platbu“. Tento krok vytvorí záznam úhrady a pri synchronizovanej ZP ho odošle do Fakturuj.si.",
+        });
+      }
+      if (["PP", "VF"].includes(docType) && databaseDocument.remoteId && state === "PAID") {
+        return res.status(409).json({
+          error: "Pre zaplatenie vyúčtovacej faktúry zaevidujte skutočnú platbu vrátane dátumu a údajov o úhrade.",
+        });
+      }
+      const stateError = docType === "CP"
+        ? getQuotationStateChangeError(
+          databaseDocument.remoteStatus,
+          state,
+          isAdminRequest(req),
+        )
+        : null;
+      if (stateError) return res.status(stateError.status).json({ error: stateError.error });
+
+      let resolvedPaidAt = paidAt;
+      if (docType === "ZP") {
+        const paymentOptions = await getAdvanceInvoiceStatePaymentOptions(databaseDocument, state);
+        if (paymentOptions.error) {
+          return res.status(paymentOptions.error.status).json({ error: paymentOptions.error.error });
+        }
+        if (paymentOptions.paidAt !== undefined) resolvedPaidAt = paymentOptions.paidAt;
+      }
+
+      let stateUpdateOptions = {};
+      if (docType === "ZP" && state === "CREATED" && databaseDocument.remoteId
+        && String(databaseDocument.remoteStatus || "").toUpperCase() !== "CREATED") {
+        const validation = await validateAdvanceInvoiceReset(databaseDocument, req);
+        if (validation.error) {
+          return res.status(validation.error.status).json({ error: validation.error.error });
+        }
+        stateUpdateOptions = { remoteChangesPending: true, clearEmailSentAt: true };
+      }
+
+      const stateRequest = buildRemoteStateRequest(
+        docType,
+        state,
+        databaseDocument.remoteId,
+        { paidAt: resolvedPaidAt },
+      );
+      if (stateRequest) {
+        const apiConfig = getApiConfig(databaseDocument.companyId);
+        if (!apiConfig) return res.status(400).json({ error: "Pre túto firmu nie je nastavené API." });
+        await axios.patch(`${apiConfig.url.replace(/\/$/, "")}${stateRequest.path}`, stateRequest.body, {
+          headers: {
+            Authorization: `Bearer ${apiConfig.key}`,
+            "Content-Type": "application/json",
+          },
+        });
+      }
+      await documentStore.updateRemoteStatus(req.params.id, state, {
+        ...stateUpdateOptions,
+        ...(docType === "ZP" ? { paidAt: state === "PAID" ? Number(resolvedPaidAt) : null } : {}),
+      });
+      return res.json({ success: true });
+    }
+
     const filePath = getFilePath(req.params.id);
     if (!filePath) return res.status(404).json({ error: "Nenájdené" });
     
     const parser = new XMLParser(); 
     const builder = new XMLBuilder({ format: true });
     const jsonObj = parser.parse(fs.readFileSync(filePath, "utf8"));
-    
-    // Ak je dokument prepojený s Fakturuj.si, pošleme zmenu aj tam
-    if (jsonObj.document.remoteId && (jsonObj.document.number.includes("CP") || jsonObj.document.docType === "CP")) {
-        const apiConfig = getApiConfig(jsonObj.document.companyId);
-        if (apiConfig) {
-            const headers = { "Authorization": `Bearer ${apiConfig.key}`, "Content-Type": "application/json" };
-            const baseUrl = apiConfig.url.replace(/\/$/, "");
-            await axios.patch(`${baseUrl}/quotations/state`, { 
-                quotationId: jsonObj.document.remoteId, 
-                state: state 
-            }, { headers });
-        }
+    const doc = jsonObj.document;
+    const docType = doc.docType
+      || (String(doc.number || "").includes("DDP") ? "DDP"
+        : String(doc.number || "").includes("VF") ? "VF"
+          : String(doc.number || "").includes("PP") ? "PP"
+            : String(doc.number || "").includes("ZP") ? "ZP"
+              : "CP");
+    if (docType === "ZP" && ["PAID", "PARTIALLY_PAID"].includes(state)) {
+      return res.status(409).json({
+        error: "Skutočnú úhradu zálohovej faktúry zaevidujte cez „Zaevidovať platbu“. Tento krok vytvorí záznam úhrady a pri synchronizovanej ZP ho odošle do Fakturuj.si.",
+      });
     }
-    
-    // Uložíme nový stav lokálne
-    jsonObj.document.remoteStatus = state;
+    if (["PP", "VF"].includes(docType) && doc.remoteId && state === "PAID") {
+      return res.status(409).json({
+        error: "Pre zaplatenie vyúčtovacej faktúry zaevidujte skutočnú platbu vrátane dátumu a údajov o úhrade.",
+      });
+    }
+    const stateError = docType === "CP"
+      ? getQuotationStateChangeError(
+        doc.remoteStatus,
+        state,
+        isAdminRequest(req),
+      )
+      : null;
+    if (stateError) return res.status(stateError.status).json({ error: stateError.error });
+
+    let resolvedPaidAt = paidAt;
+    if (docType === "ZP") {
+      const paymentOptions = await getAdvanceInvoiceStatePaymentOptions(doc, state);
+      if (paymentOptions.error) {
+        return res.status(paymentOptions.error.status).json({ error: paymentOptions.error.error });
+      }
+      if (paymentOptions.paidAt !== undefined) resolvedPaidAt = paymentOptions.paidAt;
+    }
+    const stateRequest = buildRemoteStateRequest(docType, state, doc.remoteId, { paidAt: resolvedPaidAt });
+    let advanceInvoiceReset = false;
+    if (docType === "ZP" && state === "CREATED" && doc.remoteId
+      && String(doc.remoteStatus || "").toUpperCase() !== "CREATED") {
+      const validation = await validateAdvanceInvoiceReset(doc, req);
+      if (validation.error) {
+        return res.status(validation.error.status).json({ error: validation.error.error });
+      }
+      advanceInvoiceReset = true;
+    }
+    if (stateRequest) {
+      const apiConfig = getApiConfig(doc.companyId);
+      if (!apiConfig) return res.status(400).json({ error: "Pre túto firmu nie je nastavené API." });
+      await axios.patch(`${apiConfig.url.replace(/\/$/, "")}${stateRequest.path}`, stateRequest.body, {
+        headers: {
+          Authorization: `Bearer ${apiConfig.key}`,
+          "Content-Type": "application/json",
+        },
+      });
+    }
+
+    doc.remoteStatus = state;
+    if (docType === "ZP") {
+      doc.paidAt = state === "PAID" && Number.isSafeInteger(Number(resolvedPaidAt))
+        ? new Date(Number(resolvedPaidAt)).toISOString()
+        : null;
+    }
+    if (advanceInvoiceReset) {
+      doc.remoteChangesPending = true;
+      doc.emailSentAt = null;
+    }
+    if (["ZP", "PP", "VF"].includes(docType)) {
+      doc.isPaid = state === "PAID";
+      if (state === "PAID" || state === "PARTIALLY_PAID") doc.isLocked = true;
+    }
+    if (docType === "ZP" && doc.remoteId && state === "PAID") {
+      doc.remoteTaxDocumentMayExist = true;
+    }
     fs.writeFileSync(filePath, builder.build(jsonObj));
     res.json({ success: true });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) {
+    const status = err instanceof RangeError ? 400
+      : err instanceof documentStore.DocumentStoreError ? err.status
+        : err.response ? 502 : 500;
+    const upstreamData = err.response?.data;
+    const message = upstreamData
+      ? (typeof upstreamData === "string" ? upstreamData : upstreamData.message || upstreamData.error || JSON.stringify(upstreamData))
+      : err.message;
+    res.status(status).json({ error: message });
+  }
 });
 
-
-app.delete("/api/documents/:id", (req, res) => {
+app.post("/api/documents/:id/mark-sent-to-customer", async (req, res) => {
   try {
-    const filePath = getFilePath(req.params.id);
-    if (!filePath) return res.status(404).json({ error: "Nenájdené" });
-    const jsonObj = new XMLParser().parse(fs.readFileSync(filePath, "utf8"));
-    if (jsonObj.document.isLocked === true || jsonObj.document.isLocked === "true") {
+    const databaseDocument = await documentStore.getByRouteId(req.params.id);
+    const filePath = databaseDocument ? null : getFilePath(req.params.id);
+    if (!databaseDocument && !filePath) {
+      return res.status(404).json({ error: "Dokument sa nenašiel." });
+    }
+
+    const jsonObj = filePath
+      ? new XMLParser().parse(fs.readFileSync(filePath, "utf8"))
+      : null;
+    const doc = databaseDocument || jsonObj.document;
+    const apiConfig = getApiConfig(doc.companyId);
+    const companySettings = runtimeSettings.perCompany?.[String(doc.companyId)] || {};
+    if (apiConfig && companySettings.testMode === false && !doc.remoteId
+      && ["CP", "ZP", "PP", "VF"].includes(getRemoteDocumentType(doc))) {
+      return res.status(409).json({
+        error: "Najskôr synchronizujte doklad s Fakturuj.si a až potom ho označte ako odoslaný zákazníkovi.",
+      });
+    }
+    const sentAt = doc.emailSentAt || new Date().toISOString();
+    if (!doc.emailSentAt) {
+      if (databaseDocument) {
+        const updated = await documentStore.setEmailDelivery(req.params.id, {
+          emailSentAt: sentAt,
+          customerDeliveryMethod: "manual",
+        });
+        if (!updated) return res.status(404).json({ error: "Dokument sa nenašiel." });
+      } else {
+        doc.emailSentAt = sentAt;
+        doc.customerDeliveryMethod = "manual";
+        fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build(jsonObj));
+      }
+    }
+
+    return res.json({ success: true, emailSentAt: sentAt });
+  } catch (error) {
+    const status = error instanceof documentStore.DocumentStoreError ? error.status : 500;
+    return res.status(status).json({ error: error.message });
+  }
+});
+
+app.delete("/api/documents/:id", async (req, res) => {
+  try {
+    const databaseDocument = await documentStore.getByRouteId(req.params.id);
+    const filePath = databaseDocument ? null : getFilePath(req.params.id);
+    if (!databaseDocument && !filePath) {
+      return res.status(404).json({ error: "Nenájdené" });
+    }
+
+    const fileDocument = filePath
+      ? new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document
+      : null;
+    const doc = databaseDocument || fileDocument;
+    const isAdmin = isAdminRequest(req);
+
+    if (doc.isLocked === true || doc.isLocked === "true") {
       return res.status(403).json({ error: "Dokument je zamknutý." });
     }
-    const isAdmin = (req.session.user && req.session.user.isAdmin) || req.headers['x-admin-password'] === process.env.ADMIN_PASSWORD;
-    if (!isAdmin && (jsonObj.document.isPaid === true || jsonObj.document.isPaid === "true")) {
+    if (!databaseDocument && !isAdmin && (doc.isPaid === true || doc.isPaid === "true")) {
       return res.status(403).json({ error: "Dokument je zaplatený. Pre vymazanie použite Administrátora." });
     }
-    fs.unlinkSync(filePath);
+
+    let remoteDeleteConfirmed = false;
+    if (doc.remoteId) {
+      const docType = doc.docType
+        || (String(doc.number || "").includes("PP") ? "PP"
+          : String(doc.number || "").includes("ZP") ? "ZP"
+            : "CP");
+      const resourceByType = {
+        CP: "quotations",
+        ZP: "advance-invoices",
+        PP: "invoices",
+        VF: "invoices",
+        FA: "invoices",
+      };
+      const resource = resourceByType[docType];
+      if (!resource) {
+        return res.status(409).json({
+          error: "Mazanie prepojeného dokladu tohto typu cez API nie je podporované; lokálny doklad nebol vymazaný.",
+        });
+      }
+
+      const apiConfig = getApiConfig(doc.companyId);
+      if (!apiConfig) {
+        return res.status(400).json({
+          error: "Chýba API konfigurácia; lokálny doklad nebol vymazaný.",
+        });
+      }
+
+      const baseUrl = apiConfig.url.replace(/\/$/, "");
+      try {
+        await axios.delete(
+          `${baseUrl}/${resource}/${encodeURIComponent(doc.remoteId)}`,
+          { headers: { Authorization: `Bearer ${apiConfig.key}` } },
+        );
+        remoteDeleteConfirmed = true;
+      } catch (error) {
+        if (error.response?.status === 404) {
+          remoteDeleteConfirmed = true;
+        } else {
+          const details = error.response?.data;
+          const detail = details
+            ? typeof details === "string" ? details : JSON.stringify(details)
+            : error.message;
+          const remoteStatus = error.response?.status;
+          console.error(
+            "Fakturuj.si odmietol vymazanie dokladu:",
+            remoteStatus || error.code || error.message,
+          );
+          const status = remoteStatus >= 400 && remoteStatus < 500 ? remoteStatus : 502;
+          return res.status(status).json({
+            error: `Doklad sa nepodarilo vymazať vo Fakturuj.si; lokálny doklad nebol vymazaný. ${detail}`,
+          });
+        }
+      }
+    }
+
+    if (databaseDocument) {
+      const deleted = await documentStore.deleteUnissued(req.params.id, remoteDeleteConfirmed);
+      if (!deleted) return res.status(404).json({ error: "Nenájdené" });
+    } else {
+      fs.unlinkSync(filePath);
+    }
+
+    await reconcileNumberingAfterDelete(doc);
     res.json({ success: true });
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  } catch (error) {
+    const status = error instanceof documentStore.DocumentStoreError ? error.status : 500;
+    res.status(status).json({ error: error.message });
+  }
+});
+
+app.delete("/api/admin/documents", async (req, res) => {
+  if (!isAdminRequest(req)) {
+    return res.status(403).json({ error: "Túto akciu môže vykonať iba Administrátor." });
+  }
+
+  const companyId = String(req.body?.companyId || "").trim();
+  if (!companyId) {
+    return res.status(400).json({ error: "Vyberte firmu, ktorej dokumenty chcete vymazať." });
+  }
+
+  try {
+    const documentsDir = path.join(dataDir, "documents");
+    const directories = fs.existsSync(documentsDir)
+      ? [
+          documentsDir,
+          ...fs.readdirSync(documentsDir, { withFileTypes: true })
+            .filter((entry) => entry.isDirectory())
+            .map((entry) => path.join(documentsDir, entry.name)),
+        ]
+      : [];
+    const xmlParser = new XMLParser();
+    const xmlFiles = directories.flatMap((directory) =>
+      fs.readdirSync(directory, { withFileTypes: true })
+        .filter((entry) => entry.isFile()
+          && path.extname(entry.name).toLowerCase() === ".xml")
+        .map((entry) => path.join(directory, entry.name)),
+    ).filter((filePath) => {
+      const document = xmlParser.parse(fs.readFileSync(filePath, "utf8")).document;
+      return String(document?.companyId ?? "") === companyId;
+    });
+    appDataStore.clearLegacyCountersForCompany(dataDir, companyId);
+    const databaseCounts = await documentStore.deleteAllDocuments(companyId);
+
+    let deletedXmlFiles = 0;
+    const fileErrors = [];
+    for (const filePath of xmlFiles) {
+      try {
+        fs.unlinkSync(filePath);
+        deletedXmlFiles++;
+      } catch (error) {
+        fileErrors.push(`${path.basename(filePath)}: ${error.message}`);
+      }
+    }
+
+    if (fileErrors.length > 0) {
+      return res.status(500).json({
+        success: false,
+        deleted: { database: databaseCounts.documents, xml: deletedXmlFiles },
+        error: `Časť XML dokumentov sa nepodarilo vymazať: ${fileErrors.join("; ")}`,
+      });
+    }
+
+    res.json({
+      success: true,
+      deleted: { database: databaseCounts.documents, xml: deletedXmlFiles },
+    });
+  } catch (error) {
+    console.error("Hromadné mazanie lokálnych dokumentov zlyhalo:", error.message);
+    res.status(500).json({ error: "Lokálne dokumenty sa nepodarilo vymazať." });
+  }
 });
 
 // --- SYNCHRONIZÁCIA S NÁHĽADOM (DIFF) ---
@@ -657,7 +3002,11 @@ app.post("/api/sync/clients/preview", async (req, res) => {
     const headers = { "Authorization": `Bearer ${apiConfig.key}` };
     const baseUrl = apiConfig.url.replace(/\/$/, "");
     
-    let localClients = JSON.parse(fs.readFileSync(clientsPath, "utf8"));
+    let localClients = await appDataStore.getClients();
+    if (!isAdminRequest(req)) {
+      const allowedCompanyIds = getUserCompanyIds(req.session.user, runtimeSettings);
+      localClients = localClients.filter((client) => canAccessClient(client, allowedCompanyIds));
+    }
     const response = await axios.get(`${baseUrl}/clients?limit=100`, { headers });
     const remoteClients = response.data.data || [];
 
@@ -706,18 +3055,38 @@ app.post("/api/sync/clients/preview", async (req, res) => {
 app.post("/api/sync/clients/apply", async (req, res) => {
   try {
     const { companyId, resolutions, importedClients, exportedClients } = req.body;
+    if (!companyId) {
+      return res.status(400).json({ error: "Vyberte firmu pre synchronizáciu." });
+    }
     const apiConfig = getApiConfig(companyId);
+    if (!apiConfig) {
+      return res.status(400).json({ error: "Pre túto firmu nie je nastavené API." });
+    }
+    if (!Array.isArray(resolutions) || !Array.isArray(importedClients)
+      || (exportedClients !== undefined && !Array.isArray(exportedClients))) {
+      return res.status(400).json({ error: "Údaje synchronizácie klientov nemajú správny formát." });
+    }
     const headers = { "Authorization": `Bearer ${apiConfig.key}`, "Content-Type": "application/json" };
     const baseUrl = apiConfig.url.replace(/\/$/, "");
 
-    let localClients = JSON.parse(fs.readFileSync(clientsPath, "utf8"));
+    let localClients = await appDataStore.getClients();
+    if (!isAdminRequest(req)) {
+      const allowedCompanyIds = getUserCompanyIds(req.session.user, runtimeSettings);
+      localClients = localClients.filter((client) => canAccessClient(client, allowedCompanyIds));
+    }
     let pushErrors = [];
+    const syncableClientFields = new Set([
+      "name", "ico", "dic", "icDph", "email", "phone", "address", "city", "zip", "iban", "swift",
+    ]);
 
     for (const item of resolutions) {
       let local = localClients.find(c => String(c.id) === String(item.id));
       if (!local) continue;
 
       for (let key in item.choices) {
+        if (!syncableClientFields.has(key) || !["local", "remote"].includes(item.choices[key])) {
+          return res.status(400).json({ error: "Synchronizácia obsahuje nepovolené pole klienta." });
+        }
         if (item.choices[key] === "local") local[key] = item.localValues[key];
         else local[key] = item.remoteValues[key];
       }
@@ -742,7 +3111,16 @@ app.post("/api/sync/clients/apply", async (req, res) => {
 
     for (const nc of importedClients) {
       if (!localClients.find(c => c.ico === nc.ico && c.name === nc.name)) {
-        localClients.push({ id: Date.now().toString(), roles: [nc.role], name: nc.name, ico: nc.ico, email: nc.email, phone: nc.phone, fakturujIds: { [companyId]: { [nc.role]: nc.remoteId } } });
+        localClients.push({
+          id: Date.now().toString(),
+          roles: [nc.role],
+          name: nc.name,
+          ico: nc.ico,
+          email: nc.email,
+          phone: nc.phone,
+          allowedCompanies: [String(companyId)],
+          fakturujIds: { [companyId]: { [nc.role]: nc.remoteId } },
+        });
       }
     }
 
@@ -769,7 +3147,7 @@ app.post("/api/sync/clients/apply", async (req, res) => {
         }
     }
 
-    fs.writeFileSync(clientsPath, JSON.stringify(localClients, null, 2));
+    for (const client of localClients) await appDataStore.saveClient(client);
     res.json({ success: true, message: `Zmeny boli uložené. ${pushErrors.length > 0 ? 'Chyby: ' + pushErrors.join(', ') : ''}` });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -784,7 +3162,11 @@ app.post("/api/sync/clients", async (req, res) => {
     const headers = { "Authorization": `Bearer ${apiConfig.key}`, "Content-Type": "application/json" };
     const baseUrl = apiConfig.url.replace(/\/$/, "");
 
-    let localClients = JSON.parse(fs.readFileSync(clientsPath, "utf8"));
+    let localClients = await appDataStore.getClients();
+    if (!isAdminRequest(req)) {
+      const allowedCompanyIds = getUserCompanyIds(req.session.user, runtimeSettings);
+      localClients = localClients.filter((client) => canAccessClient(client, allowedCompanyIds));
+    }
     
     // OPRAVA: Vrátené na limit=100, aby API nehádzalo 400 Bad Request
     const remoteRes = await axios.get(`${baseUrl}/clients?limit=100`, { headers });
@@ -878,12 +3260,13 @@ app.post("/api/sync/clients", async (req, res) => {
         email: remote.email || "", address: remote.street || "", city: remote.city || "",
         zip: remote.postalCode || "", iban: remote.iban || "", swift: remote.swift || "",
         phone: remote.phoneNumber ? `+${remote.phoneNumber.prefix}${remote.phoneNumber.value}` : "",
+        allowedCompanies: [String(companyId)],
         fakturujIds: { [companyId]: { [role]: remote._id } }
       });
       imported++;
     }
 
-    fs.writeFileSync(clientsPath, JSON.stringify(localClients, null, 2));
+    for (const client of localClients) await appDataStore.saveClient(client);
     res.json({ success: true, message: `Synchronizácia hotová. Vytvorených: ${created}, importovaných: ${imported}.${errors.length ? " Chyby: " + errors.join("; ") : ""}` });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -909,14 +3292,14 @@ async function fetchRemoteItems(baseUrl, companyId, headers) {
 // 1. OBOJSMERNÁ SYNCHRONIZÁCIA
 app.post("/api/sync/items/sync", async (req, res) => {
   try {
-    const { companyId } = req.body;
+    const companyId = requireCompanyId(req.body?.companyId);
     const apiConfig = getApiConfig(companyId);
     if (!apiConfig) return res.status(400).json({ error: "Pre túto firmu nie je nastavené API." });
 
     const headers = { "Authorization": `Bearer ${apiConfig.key}`, "Content-Type": "application/json" };
     const baseUrl = apiConfig.url.replace(/\/$/, "");
 
-    let localItems = JSON.parse(fs.readFileSync(itemsPath, "utf8"));
+    let localItems = await appDataStore.getCatalogItems(companyId);
     const remoteItems = await fetchRemoteItems(baseUrl, apiConfig.fakturujCompanyId, headers);
 
     let remoteMap = {};
@@ -992,7 +3375,7 @@ app.post("/api/sync/items/sync", async (req, res) => {
         pulled++;
     }
 
-    fs.writeFileSync(itemsPath, JSON.stringify(localItems, null, 2));
+    await appDataStore.replaceCatalogItems(companyId, localItems);
     let msg = `Synchronizácia hotová.\nOdoslané do Fakturuj.si: ${created + updated}\nStiahnuté z Fakturuj.si: ${pulled}.`;
     if (errors.length > 0) msg += `\nChyby: ${errors.slice(0, 3).join(", ")}`;
     res.json({ success: true, message: msg });
@@ -1003,7 +3386,7 @@ app.post("/api/sync/items/sync", async (req, res) => {
 // 2. STIAHNUŤ Z FAKTURUJ.SI (Prepíše lokálny JSON)
 app.post("/api/sync/items/pull", async (req, res) => {
   try {
-    const { companyId } = req.body;
+    const companyId = requireCompanyId(req.body?.companyId);
     const apiConfig = getApiConfig(companyId);
     if (!apiConfig) return res.status(400).json({ error: "Pre túto firmu nie je nastavené API." });
 
@@ -1022,7 +3405,7 @@ app.post("/api/sync/items/pull", async (req, res) => {
         };
     });
 
-    fs.writeFileSync(itemsPath, JSON.stringify(localItems, null, 2));
+    await appDataStore.replaceCatalogItems(companyId, localItems);
     res.json({ success: true, message: `Úspešne stiahnutých ${localItems.length} položiek. Lokálna databáza bola prepísaná.` });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -1030,14 +3413,14 @@ app.post("/api/sync/items/pull", async (req, res) => {
 // 3. ODOSLAŤ NA FAKTURUJ.SI (Vytvorí/Aktualizuje všetko z JSONu)
 app.post("/api/sync/items/push", async (req, res) => {
   try {
-    const { companyId } = req.body;
+    const companyId = requireCompanyId(req.body?.companyId);
     const apiConfig = getApiConfig(companyId);
     if (!apiConfig) return res.status(400).json({ error: "Pre túto firmu nie je nastavené API." });
 
     const headers = { "Authorization": `Bearer ${apiConfig.key}`, "Content-Type": "application/json" };
     const baseUrl = apiConfig.url.replace(/\/$/, "");
 
-    let localItems = JSON.parse(fs.readFileSync(itemsPath, "utf8"));
+    let localItems = await appDataStore.getCatalogItems(companyId);
     const remoteItems = await fetchRemoteItems(baseUrl, apiConfig.fakturujCompanyId, headers);
 
     let remoteMap = {};
@@ -1073,7 +3456,7 @@ app.post("/api/sync/items/push", async (req, res) => {
         await sleep(700);
     }
 
-    fs.writeFileSync(itemsPath, JSON.stringify(localItems, null, 2));
+    await appDataStore.replaceCatalogItems(companyId, localItems);
     let msg = `Odoslané na Fakturuj.si. Vytvorené: ${created}, Aktualizované: ${updated}.`;
     if (errors.length > 0) msg += `\nChyby: ${errors.slice(0, 3).join(", ")}`;
     res.json({ success: true, message: msg });
@@ -1084,35 +3467,164 @@ app.post("/api/sync/items/push", async (req, res) => {
 
 app.post("/api/push-to-fakturuj/:id", async (req, res) => {
   try {
-    const filePath = getFilePath(req.params.id);
-    if (!filePath) return res.status(404).json({ error: "Dokument sa nenašiel." });
-    
-    const doc = new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document;
+    const databaseDocument = await documentStore.getByRouteId(req.params.id);
+    const filePath = databaseDocument ? null : getFilePath(req.params.id);
+    if (!databaseDocument && !filePath) {
+      return res.status(404).json({ error: "Dokument sa nenašiel." });
+    }
+    const doc = databaseDocument
+      || new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document;
     const apiConfig = getApiConfig(doc.companyId);
     
     if (!apiConfig) return res.status(400).json({ error: "Pre túto firmu nie je nastavené API." });
 
-    const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-    const cSet = settings.perCompany?.[doc.companyId] || {};
+    const cSet = runtimeSettings.perCompany?.[doc.companyId] || {};
     
     if (cSet.testMode !== false) return res.status(400).json({ error: "Ste v testovacom režime. Odoslanie je zablokované." });
 
     const headers = { "Authorization": `Bearer ${apiConfig.key}`, "Content-Type": "application/json" };
     const baseUrl = apiConfig.url.replace(/\/$/, "");
 
-    const localClients = JSON.parse(fs.readFileSync(clientsPath, "utf8"));
-    const localClient = localClients.find(c => String(c.id) === String(doc.clientId));
-    
-    if (!localClient) return res.status(400).json({ error: "Klient sa nenašiel v lokálnej databáze." });
-    const remoteIdObj = localClient.fakturujIds ? (localClient.fakturujIds[doc.companyId] || localClient.fakturujIds) : null;
-    const remoteClientId = remoteIdObj ? remoteIdObj.client : null;
-    if (!remoteClientId) return res.status(400).json({ error: "Tento klient nie je zosynchronizovaný s Fakturuj.si pre túto firmu. Najprv prejdite do sekcie 'Klienti / Dodávatelia' a spustite synchronizáciu." });
+    const dType = doc.docType
+      || (String(doc.number || "").includes("DDP") ? "DDP"
+        : String(doc.number || "").includes("PP") ? "PP"
+          : String(doc.number || "").includes("ZP") ? "ZP"
+            : "CP");
+    if (dType === "CP" && LOCKED_QUOTATION_STATES.has(String(doc.remoteStatus || "").toUpperCase())) {
+      return res.status(409).json({
+        error: "Cenová ponuka je schválená alebo už fakturovaná; jej zmeny nemožno odoslať.",
+      });
+    }
+    const isAdvanceInvoiceUpdate = dType === "ZP" && Boolean(doc.remoteId);
+    const hasPendingAdvanceInvoiceChanges = doc.remoteChangesPending === true
+      || doc.remoteChangesPending === "true";
+    if (isAdvanceInvoiceUpdate) {
+      if (!isAdminRequest(req)) {
+        return res.status(403).json({ error: "Aktualizovať zálohovú faktúru môže iba Administrátor." });
+      }
+      if (String(doc.remoteStatus || "").toUpperCase() !== "CREATED"
+        || !hasPendingAdvanceInvoiceChanges) {
+        return res.status(409).json({
+          error: "Zálohovú faktúru možno aktualizovať až po vrátení do stavu „Vytvorená“.",
+        });
+      }
+    }
+    if (databaseDocument?.remoteId && dType !== "CP" && !isAdvanceInvoiceUpdate) {
+      return res.status(409).json({ error: "Dokument už bol vytvorený vo Fakturuj.si." });
+    }
+    if (dType === "DDP") {
+      return res.status(409).json({
+        error: "Synchronizácia DDP je pozastavená: Fakturuj.si API nevracia číslo ani UBL daňového dokladu k prijatej platbe.",
+      });
+    }
+
+    let remoteClientId = null;
+    if (!doc.remoteId || (dType !== "CP" && !isAdvanceInvoiceUpdate)) {
+      const localClients = await appDataStore.getClients();
+      const localClient = localClients.find(c => String(c.id) === String(doc.clientId));
+      if (!localClient) return res.status(400).json({ error: "Klient sa nenašiel v lokálnej databáze." });
+      const remoteIdObj = localClient.fakturujIds ? (localClient.fakturujIds[doc.companyId] || localClient.fakturujIds) : null;
+      remoteClientId = remoteIdObj ? remoteIdObj.client : null;
+      if (!remoteClientId) return res.status(400).json({ error: "Tento klient nie je zosynchronizovaný s Fakturuj.si pre túto firmu. Najprv prejdite do sekcie 'Klienti / Dodávatelia' a spustite synchronizáciu." });
+    }
 
     let items = doc.items?.item || [];
     if (!Array.isArray(items)) items = [items];
-    const apiItems = items.map(item => ({ name: item.description || "Položka", quantity: parseFloat(item.quantity) || 1, unit: item.unit || "ks", price: parseFloat(item.price) || 0, vatRate: parseFloat(item.vat) || 0 }));
+    const apiItems = items.map(item => ({
+      name: item.description || "Položka",
+      quantity: parseFloat(item.quantity) || 1,
+      unit: item.unit || "ks",
+      price: parseFloat(item.price) || 0,
+      vatRate: parseFloat(item.vat) || 0,
+      discount: parseFloat(item.discount) || 0,
+    }));
 
     const parseDate = (str) => str ? new Date(str).getTime() : Date.now();
+    if (isAdvanceInvoiceUpdate) {
+      const localPayments = await documentStore.getAdvancePaymentSummary(doc.companyId, doc.number);
+      if (localPayments.paymentCount > 0 || localPayments.paidTotal > 0) {
+        return res.status(409).json({
+          error: "Zálohovú faktúru s prijatou úhradou nemožno aktualizovať.",
+        });
+      }
+      const remoteInvoice = await fetchRemoteAdvanceInvoice(doc, apiConfig);
+      if (hasAdvanceInvoicePayments(remoteInvoice)) {
+        return res.status(409).json({
+          error: "Fakturuj.si eviduje prijatú platbu. Zálohovú faktúru nemožno aktualizovať.",
+        });
+      }
+      if (String(remoteInvoice.state || "").toUpperCase() !== "CREATED") {
+        return res.status(409).json({
+          error: "Stav zálohovej faktúry vo Fakturuj.si sa zmenil. Obnovte doklad a skúste znova.",
+        });
+      }
+      const sumToPay = parseDocumentAmount(
+        documentStore.getAdvanceInvoiceTotal(doc),
+      );
+      if (sumToPay <= 0) {
+        return res.status(400).json({ error: "Zálohová faktúra musí mať kladnú sumu na úhradu." });
+      }
+      await axios.patch(
+        `${baseUrl}/advance-invoices/${encodeURIComponent(doc.remoteId)}`,
+        {
+          currency: "EUR",
+          items: apiItems,
+          sumToPay,
+          issueDate: parseDate(doc.issueDate),
+          dueDate: parseDate(doc.validUntil),
+          deliveryDate: parseDate(doc.deliveryDate || doc.issueDate),
+          ...(doc.note !== undefined ? { note: String(doc.note || "") } : {}),
+        },
+        { headers },
+      );
+      doc.remoteChangesPending = false;
+      if (databaseDocument) {
+        await documentStore.updateRemoteInfo(req.params.id, doc.remoteId, doc.remoteNumber);
+      } else {
+        fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build({ document: doc }));
+      }
+      scheduleDocumentArchive(doc, apiConfig);
+      return res.json({
+        success: true,
+        updated: true,
+        message: "Aktualizované údaje zálohovej faktúry boli odoslané do Fakturuj.si. Číslo dokladu zostalo nezmenené.",
+      });
+    }
+
+    if (dType === "CP" && doc.remoteId) {
+      const hasPendingRemoteChanges = doc.remoteChangesPending === true
+        || doc.remoteChangesPending === "true";
+      if (!hasPendingRemoteChanges) {
+        return res.status(409).json({ error: "Cenová ponuka nemá uložené zmeny na odoslanie." });
+      }
+
+      const updatePayload = {
+        currency: "EUR",
+        items: apiItems,
+        issueDate: parseDate(doc.issueDate),
+        dueDate: parseDate(doc.validUntil),
+        ...(doc.note !== undefined ? { note: String(doc.note || "") } : {}),
+      };
+      await axios.patch(
+        `${baseUrl}/quotations/${encodeURIComponent(doc.remoteId)}`,
+        updatePayload,
+        { headers },
+      );
+
+      doc.remoteChangesPending = false;
+      if (databaseDocument) {
+        await documentStore.updateRemoteInfo(req.params.id, doc.remoteId, doc.remoteNumber);
+      } else {
+        fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build({ document: doc }));
+      }
+      scheduleDocumentArchive(doc, apiConfig);
+      return res.json({
+        success: true,
+        updated: true,
+        message: "Uložené zmeny cenovej ponuky boli odoslané do Fakturuj.si.",
+      });
+    }
+
     const payload = {
       companyId: apiConfig.fakturujCompanyId, currency: "EUR", paymentMethod: "BANK_TRANSFER", items: apiItems,
       issueDate: parseDate(doc.issueDate), dueDate: parseDate(doc.validUntil), deliveryDate: parseDate(doc.deliveryDate || doc.issueDate),
@@ -1120,8 +3632,6 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
     };
     
     if (cSet.noPeppolSend === true) payload.peppolHoldAutoSend = true;
-
-    const dType = doc.docType || (doc.number.includes("PP") ? "PP" : doc.number.includes("ZP") ? "ZP" : "CP");
 
     let endpoint = "/invoices";
     if (dType === "CP") {
@@ -1140,27 +3650,39 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
         payload.sumToPay = sumToPay;
     }
 
-    const response = await axios.post(`${baseUrl}${endpoint}`, payload, { headers });
+    const requestHeaders = databaseDocument
+      ? { ...headers, "Idempotency-Key": `quotation-${doc.companyId}-${doc.number}` }
+      : headers;
+    const response = await axios.post(`${baseUrl}${endpoint}`, payload, { headers: requestHeaders });
     const data = response.data;
     
     let msg = `Dokument bol úspešne odoslaný do Fakturuj.si!\nČíslo dokladu: ${data.number}\nOdkaz: ${data.url}`;
 
     doc.remoteId = data.id;
     doc.remoteNumber = data.number;
-    fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build({ document: doc }));
+    doc.remoteChangesPending = false;
+    if (dType === "CP") doc.remoteStatus = "CREATED";
+    if (databaseDocument) {
+      await documentStore.updateRemoteInfo(req.params.id, data.id, data.number);
+      if (dType === "CP") await documentStore.updateRemoteStatus(req.params.id, "CREATED");
+    } else {
+      fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build({ document: doc }));
+    }
 
         if (req.body.sendToCustomer) {
         try {
             // Zoberieme SMTP z nastavení danej firmy
-            const smtpHost = cSet.smtpHost;
-            const smtpPort = cSet.smtpPort || 465;
-            const smtpUser = cSet.smtpUser;
-            const smtpPass = cSet.smtpPass;
-            const smtpFrom = cSet.smtpFrom || smtpUser;
-
-            if (!smtpHost || !smtpUser || !smtpPass) {
-                throw new Error("SMTP server nie je nakonfigurovaný v Nastaveniach pre túto firmu.");
+            const smtpSettings = getSmtpSettings(
+              cSet,
+              isAccountantSender(req.body.sendFromAccountant),
+              decryptText,
+            );
+            if (!smtpSettings) {
+                throw new Error(isAccountantSender(req.body.sendFromAccountant)
+                  ? "SMTP konto účtovníka nie je kompletne nakonfigurované v Nastaveniach firmy."
+                  : "SMTP server nie je nakonfigurovaný v Nastaveniach pre túto firmu.");
             }
+            const { host: smtpHost, port: smtpPort, user: smtpUser, pass: smtpPass, from: smtpFrom } = smtpSettings;
 
             let pdfBuffer;
             try {
@@ -1177,7 +3699,7 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
                     await page.setCookie(...cookies);
                 }
 
-                const pdfUrl = `http://localhost:${PORT}/quotation.html?id=${req.params.id}&generate_pdf=true`;
+                const pdfUrl = `http://localhost:${PORT}/quotation.html?id=${encodeURIComponent(req.params.id)}&generate_pdf=true`;
                 await page.goto(pdfUrl, { waitUntil: 'networkidle0' });
                 
                 // NOVÉ: Zapneme tlačový režim a donútime stránku vygenerovať HTML
@@ -1187,8 +3709,18 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
                 // Čakáme na signál z prehliadača, že všetko je pripravené (max 15 sekúnd)
                 await page.waitForFunction('window.isPdfReady === true', { timeout: 15000 });
                 
-                pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '15mm', bottom: '15mm', left: '15mm', right: '15mm' } });
+                pdfBuffer = Buffer.from(await page.pdf({
+                    format: 'A4',
+                    printBackground: true,
+                    margin: { top: '15mm', bottom: '15mm', left: '15mm', right: '15mm' },
+                }));
                 await browser.close();
+                documentArchive.archive({
+                    document: doc,
+                    artifact: "local-pdf",
+                    extension: "pdf",
+                    buffer: pdfBuffer,
+                });
             } catch (pdfErr) {
                 console.error("Chyba pri generovaní nášho PDF, sťahujem z Fakturuj.si:", pdfErr);
                 // Fallback na pôvodné PDF z Fakturuj.si, ak by Puppeteer zlyhal
@@ -1196,10 +3728,12 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
                 pdfBuffer = Buffer.from(pdfResponse.data, 'binary');
             }
             let xmlBuffer = null;
-            try {
-                const xmlResponse = await axios.get(`${baseUrl}${endpoint}/${data.id}/ubl`, { headers });
-                xmlBuffer = Buffer.from(xmlResponse.data, 'utf8');
-            } catch(e) { /* UBL nemusí byť dostupné pre všetky typy dokladov */ }
+            if (dType !== "CP") {
+              try {
+                  const xmlResponse = await axios.get(`${baseUrl}${endpoint}/${data.id}/ubl`, { headers });
+                  xmlBuffer = Buffer.from(xmlResponse.data, 'utf8');
+              } catch(e) { /* UBL nemusí byť dostupné pre všetky typy dokladov */ }
+            }
 
             const transporter = nodemailer.createTransport({
                 host: smtpHost, 
@@ -1227,33 +3761,60 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
         }
     }
 
+    scheduleDocumentArchive(doc, apiConfig);
+    msg += "\nArchivácia PDF a dostupných e-fakturačných dôkazov prebieha na pozadí.";
     res.json({ success: true, message: msg });
 
   } catch (err) {
     const errMsg = err.response?.data ? JSON.stringify(err.response.data) : err.message;
-    res.status(500).json({ error: `Chyba z Fakturuj.si: ${errMsg}` });
+    res.status(err.response ? 502 : 500).json({ error: `Chyba z Fakturuj.si: ${errMsg}` });
   }
 });
 
 app.post("/api/send-email/:id", upload.array('attachments'), async (req, res) => {
   try {
-    const filePath = getFilePath(req.params.id);
-    if (!filePath) return res.status(404).json({ error: "Dokument sa nenašiel." });
-    
-    const doc = new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document;
-    const apiConfig = getApiConfig(doc.companyId);
-    const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-    const cSet = settings.perCompany?.[doc.companyId] || {};
-
-    const smtpHost = cSet.smtpHost;
-    const smtpPort = cSet.smtpPort || 465;
-    const smtpUser = cSet.smtpUser;
-    const smtpPass = cSet.smtpPass;
-    const smtpFrom = cSet.smtpFrom || smtpUser;
-
-    if (!smtpHost || !smtpUser || !smtpPass) {
-        return res.status(400).json({ error: "SMTP server nie je nakonfigurovaný v Nastaveniach." });
+    const recipients = parseEmailRecipients(req.body.to);
+    const databaseDocument = await documentStore.getByRouteId(req.params.id);
+    const filePath = databaseDocument ? null : getFilePath(req.params.id);
+    if (!databaseDocument && !filePath) {
+      return res.status(404).json({ error: "Dokument sa nenašiel." });
     }
+
+    const doc = databaseDocument
+      || new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document;
+    const apiConfig = getApiConfig(doc.companyId);
+    const docType = getRemoteDocumentType(doc);
+    const companySettings = runtimeSettings.perCompany?.[String(doc.companyId)] || {};
+    if (apiConfig && companySettings.testMode === false
+      && !doc.remoteId && ["CP", "ZP", "PP", "VF"].includes(docType)) {
+      return res.status(409).json({
+        error: "Najskôr synchronizujte doklad s Fakturuj.si a až potom ho odošlite zákazníkovi.",
+      });
+    }
+    const isXmlRetry = req.body.xmlRetry === "true";
+    if (isXmlRetry && docType !== "PP") {
+      return res.status(400).json({ error: "Opätovné odoslanie XML je dostupné iba pre PP." });
+    }
+    const xmlRequested = docType !== "CP" && (isXmlRetry
+      || req.body.includeXml === "true"
+      || (docType === "PP" && Boolean(apiConfig && doc.remoteId))
+      || doc.xmlDeliveryStatus === "pending");
+    const cSet = runtimeSettings.perCompany?.[doc.companyId] || {};
+    const sendFromAccountant = isAccountantSender(req.body.sendFromAccountant);
+
+    if (isXmlRetry && doc.xmlDeliveryStatus !== "pending") {
+      return res.status(409).json({ error: "Pre tento doklad nie je evidované čakajúce XML na odoslanie." });
+    }
+
+    const smtpSettings = getSmtpSettings(cSet, sendFromAccountant, decryptText);
+    if (!smtpSettings) {
+        return res.status(400).json({
+          error: sendFromAccountant
+            ? "SMTP konto účtovníka nie je kompletne nakonfigurované v Nastaveniach firmy."
+            : "SMTP server nie je nakonfigurovaný v Nastaveniach.",
+        });
+    }
+    const { host: smtpHost, port: smtpPort, user: smtpUser, pass: smtpPass, from: smtpFrom } = smtpSettings;
 
     const transporter = nodemailer.createTransport({
         host: smtpHost, port: parseInt(smtpPort), secure: parseInt(smtpPort) === 465,
@@ -1262,61 +3823,72 @@ app.post("/api/send-email/:id", upload.array('attachments'), async (req, res) =>
 
     // 1. Vygenerujeme naše PDF, len ak je zaškrtnuté
     let pdfBuffer;
-    if (req.body.includePdf === 'true') {
+    if (!isXmlRetry && req.body.includePdf === 'true') {
         try {
-            const browser = await puppeteer.launch({ headless: "new" });
-            const page = await browser.newPage();
-            if (req.headers.cookie) {
-                const cookies = req.headers.cookie.split(';').map(c => {
-                    const [name, ...rest] = c.trim().split('=');
-                    return { name, value: rest.join('='), domain: 'localhost', path: '/' };
-                });
-                await page.setCookie(...cookies);
-            }
-            const pdfUrl = `http://localhost:${PORT}/quotation.html?id=${req.params.id}&generate_pdf=true`;
-            await page.goto(pdfUrl, { waitUntil: 'networkidle0' });
-            await page.emulateMediaType('print');
-            await page.evaluate(() => { if (typeof preparePrint === 'function') preparePrint(false); });
-            await page.waitForFunction('window.isPdfReady === true', { timeout: 15000 });
-            pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '15mm', bottom: '15mm', left: '15mm', right: '15mm' } });
-            await browser.close();
+            pdfBuffer = await renderDocumentPdf(req.params.id, doc.companyId, req.headers.cookie);
+            documentArchive.archive({
+                document: doc,
+                artifact: "local-pdf",
+                extension: "pdf",
+                buffer: pdfBuffer,
+            });
         } catch (pdfErr) {
             console.error("Chyba pri generovaní PDF:", pdfErr);
+            return res.status(500).json({
+              error: `PDF sa nepodarilo vygenerovať; e-mail nebol odoslaný. ${pdfErr.message}`,
+            });
         }
     }
 
     // 2. Pripravíme prílohy
     const attachments = [];
-    if (pdfBuffer) attachments.push({ filename: `${doc.number}.pdf`, content: pdfBuffer });
+    const warnings = [];
+    const displayNumber = doc.displayNumber || doc.remoteNumber || doc.number;
+    if (pdfBuffer) attachments.push({ filename: `${displayNumber}.pdf`, content: pdfBuffer });
 
-    // Stiahneme XML, len ak je zaškrtnuté
-    if (req.body.includeXml === 'true' && apiConfig && doc.remoteId) {
-                let xmlUrl = `${apiConfig.url.replace(/\/$/, "")}/invoices/${doc.remoteId}/peppol/xml`;
-        if (doc.number.includes("CP")) xmlUrl = `${apiConfig.url.replace(/\/$/, "")}/quotations/${doc.remoteId}/peppol/xml`;
-        else if (doc.number.includes("ZP")) xmlUrl = `${apiConfig.url.replace(/\/$/, "")}/advance-invoices/${doc.remoteId}/peppol/xml`;
-
+    // DDP nemá samostatný endpoint na stiahnutie v API; priloží sa jeho lokálny UBL.
+    let xmlAttached = false;
+    if (xmlRequested && docType === "DDP") {
+      attachments.push({
+        filename: `${displayNumber}.xml`,
+        content: Buffer.from(generatePaymentUbl(doc), "utf8"),
+      });
+      xmlAttached = true;
+    } else if (xmlRequested) {
+      if (apiConfig && doc.remoteId) {
         try {
-            // Skúsime najprv nové /peppol/xml (pre faktúry), ak zlyhá, skúsime /ubl
-            let xmlResponse;
-            try {
-                xmlResponse = await axios.get(xmlUrl, { headers: { "Authorization": `Bearer ${apiConfig.key}` } });
-            } catch (e) {
-                const fallbackUrl = xmlUrl.replace("/peppol/xml", "/ubl");
-                xmlResponse = await axios.get(fallbackUrl, { headers: { "Authorization": `Bearer ${apiConfig.key}` } });
-            }
-            attachments.push({ filename: `${doc.number}.xml`, content: Buffer.from(xmlResponse.data, 'utf8') });
-        } catch(e) { console.error("XML sa nepodarilo stiahnuť:", e.message); }
+          const remoteXml = await fetchRemoteUbl(doc, apiConfig);
+          const suffix = remoteXml.source === "peppol" ? "Peppol-UBL" : "Fakturuj-XML";
+          attachments.push({
+            filename: `${displayNumber}-${suffix}.xml`,
+            content: remoteXml.buffer,
+          });
+          xmlAttached = true;
+        } catch (error) {
+          const errorDetail = error.response?.status ? `HTTP ${error.response.status}` : error.message;
+          if (error.response?.status !== 404) console.error("XML sa nepodarilo stiahnuť:", errorDetail);
+          warnings.push(`XML zatiaľ nebolo odoslané (${errorDetail}); e-mail bol odoslaný bez XML.`);
+        }
+      } else {
+        warnings.push("XML z Fakturuj.si nie je dostupné; e-mail bol odoslaný bez XML prílohy.");
+      }
+    }
+
+    if (isXmlRetry && !xmlAttached) {
+      return res.status(409).json({
+        error: warnings[0] || "XML zatiaľ nie je dostupné. Skúste odoslanie neskôr.",
+      });
     }
 
     // Pridáme vlastné prílohy od používateľa
-    if (req.files) {
+    if (!isXmlRetry && req.files) {
         req.files.forEach(f => attachments.push({ filename: f.originalname, content: f.buffer }));
     }
 
     // 3. Odošleme e-mail
     const mailOptions = {
         from: `"${doc.companySnapshot?.name || 'Fakturka'}" <${smtpFrom}>`,
-        to: req.body.to,
+        to: recipients,
         subject: req.body.subject,
         text: req.body.body,
         attachments: attachments
@@ -1324,70 +3896,102 @@ app.post("/api/send-email/:id", upload.array('attachments'), async (req, res) =>
 
     await transporter.sendMail(mailOptions);
     
-    // Zapíšeme do XML, že sme odoslali email
-    doc.emailSentAt = new Date().toISOString();
-    fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build({ document: doc }));
+    const sentAt = new Date().toISOString();
+    const delivery = {
+      emailSentAt: doc.emailSentAt || sentAt,
+      customerDeliveryMethod: "email",
+    };
+    if (docType === "CP") {
+      delivery.xmlDeliveryStatus = null;
+      delivery.xmlDeliveryRecipient = null;
+      delivery.xmlSentAt = null;
+    }
+    if (xmlRequested) {
+      delivery.xmlDeliveryStatus = xmlAttached ? "sent" : "pending";
+      delivery.xmlDeliveryRecipient = recipients.join(", ");
+      if (xmlAttached) delivery.xmlSentAt = sentAt;
+    }
+    if (databaseDocument) {
+      await documentStore.setEmailDelivery(req.params.id, delivery);
+    } else {
+      Object.assign(doc, delivery);
+      fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build({ document: doc }));
+    }
 
-    res.json({ success: true });
+    res.json({
+      success: true,
+      warnings,
+      xmlDeliveryStatus: docType === "CP"
+        ? null
+        : delivery.xmlDeliveryStatus || doc.xmlDeliveryStatus || null,
+    });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    const authenticationFailed = err.code === "EAUTH" || Number(err.responseCode) === 535;
+    const error = authenticationFailed
+      ? `SMTP server odmietol prihlásenie. Overte používateľské meno, heslo alebo App Password a či má účet povolené SMTP AUTH. (${err.message})`
+      : err.message;
+    res.status(err instanceof EmailRecipientError ? 400 : authenticationFailed ? 502 : 500)
+      .json({ error });
   }
 });
 app.get("/api/documents/:id/ubl", async (req, res) => {
   try {
-    const filePath = getFilePath(req.params.id);
-    if (!filePath) return res.status(404).send("Dokument sa nenašiel.");
-    
-    const doc = new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document;
+    const databaseDocument = await documentStore.getByRouteId(req.params.id);
+    const filePath = databaseDocument ? null : getFilePath(req.params.id);
+    if (!databaseDocument && !filePath) return res.status(404).send("Dokument sa nenašiel.");
+
+    const doc = databaseDocument
+      || new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document;
+    if (doc.docType === "DDP") {
+      const xml = generatePaymentUbl(doc);
+      res.setHeader("Content-Disposition", `attachment; filename="${(doc.displayNumber || doc.number).replace(/[\\/"\r\n]/g, "-")}-Local-UBL.xml"`);
+      res.setHeader("X-UBL-Source", "local");
+      res.setHeader("Content-Type", "application/xml; charset=utf-8");
+      return res.send(xml);
+    }
+
     const apiConfig = getApiConfig(doc.companyId);
     if (!apiConfig) return res.status(400).send("Pre túto firmu nie je nastavené API.");
     if (!doc.remoteId) return res.status(400).send("Dokument ešte nebol odoslaný do Fakturuj.si.");
 
-    let xmlUrl = `${apiConfig.url.replace(/\/$/, "")}/invoices/${doc.remoteId}/peppol/xml`;
-    if (doc.number.includes("CP")) xmlUrl = `${apiConfig.url.replace(/\/$/, "")}/quotations/${doc.remoteId}/peppol/xml`;
-    else if (doc.number.includes("ZP")) xmlUrl = `${apiConfig.url.replace(/\/$/, "")}/advance-invoices/${doc.remoteId}/peppol/xml`;
-
-    let xmlResponse;
-    try {
-        xmlResponse = await axios.get(xmlUrl, { headers: { "Authorization": `Bearer ${apiConfig.key}` } });
-    } catch (e) {
-        // Ak zlyhá /peppol/xml, skúsime fallback /ubl
-        const fallbackUrl = xmlUrl.replace("/peppol/xml", "/ubl");
-        xmlResponse = await axios.get(fallbackUrl, { headers: { "Authorization": `Bearer ${apiConfig.key}` } });
-    }
-
-    res.setHeader("Content-Disposition", `attachment; filename="${doc.number}.xml"`);
-    res.setHeader("Content-Type", "application/xml");
-    res.send(xmlResponse.data);
+    const remoteXml = await fetchRemoteUbl(doc, apiConfig);
+    documentArchive.archive({
+      document: doc,
+      artifact: remoteXml.artifact,
+      extension: "xml",
+      buffer: remoteXml.buffer,
+    });
+    const sourceSuffix = remoteXml.source === "peppol" ? "Peppol-UBL" : "Fakturuj-XML";
+    const displayNumber = String(doc.displayNumber || doc.remoteNumber || doc.number).replace(/[\\/"\r\n]/g, "-");
+    res.setHeader("Content-Disposition", `attachment; filename="${displayNumber}-${sourceSuffix}.xml"`);
+    res.setHeader("X-Document-XML-Source", remoteXml.source);
+    res.setHeader("X-UBL-Source", remoteXml.source);
+    res.setHeader("Content-Type", "application/xml; charset=utf-8");
+    res.send(remoteXml.buffer);
   } catch (err) {
-    res.status(500).send("Chyba pri sťahovaní XML z Fakturuj.si: " + err.message);
+    const status = err.response?.status === 404 ? 404 : err.response ? 502 : 500;
+    res.status(status).send("Chyba pri sťahovaní XML z Fakturuj.si: " + err.message);
   }
 });
 
 app.get("/api/documents/:id/pdf", async (req, res) => {
   try {
-    const filePath = getFilePath(req.params.id);
-    if (!filePath) return res.status(404).send("Dokument sa nenašiel.");
+    const databaseDocument = await documentStore.getByRouteId(req.params.id);
+    const filePath = databaseDocument ? null : getFilePath(req.params.id);
+    if (!databaseDocument && !filePath) return res.status(404).send("Dokument sa nenašiel.");
+    const doc = databaseDocument
+      || new XMLParser().parse(fs.readFileSync(filePath, "utf8")).document;
     
-    // Generovanie cez Puppeteer (rovnaké ako pri e-maile)
-    const browser = await puppeteer.launch({ headless: "new" });
-    const page = await browser.newPage();
-    if (req.headers.cookie) {
-        const cookies = req.headers.cookie.split(';').map(c => {
-            const [name, ...rest] = c.trim().split('=');
-            return { name, value: rest.join('='), domain: 'localhost', path: '/' };
-        });
-        await page.setCookie(...cookies);
-    }
-    const pdfUrl = `http://localhost:${PORT}/quotation.html?id=${req.params.id}&generate_pdf=true`;
-    await page.goto(pdfUrl, { waitUntil: 'networkidle0' });
-    await page.emulateMediaType('print');
-    await page.evaluate(() => { if (typeof preparePrint === 'function') preparePrint(false); });
-    await page.waitForFunction('window.isPdfReady === true', { timeout: 15000 });
-    const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '15mm', bottom: '15mm', left: '15mm', right: '15mm' } });
-    await browser.close();
+    const pdfBuffer = await renderDocumentPdf(req.params.id, doc.companyId, req.headers.cookie);
+    documentArchive.archive({
+      document: doc,
+      artifact: "local-pdf",
+      extension: "pdf",
+      buffer: pdfBuffer,
+    });
 
-    res.setHeader("Content-Disposition", `attachment; filename="dokument_${req.params.id}.pdf"`);
+    const fileName = String(doc.displayNumber || doc.number).replace(/[\\/"\r\n]/g, "-");
+    res.setHeader("Content-Disposition", `attachment; filename="${fileName}.pdf"`);
     res.setHeader("Content-Type", "application/pdf");
     res.send(pdfBuffer);
   } catch (err) {
@@ -1395,4 +3999,42 @@ app.get("/api/documents/:id/pdf", async (req, res) => {
   }
 });
 
-app.listen(PORT, () => console.log(`Server beží na http://localhost:${PORT}`));
+async function startServer() {
+  try {
+    await appDataStore.migrateLegacyData(dataDir, defaultSettings);
+    await documentStore.migrateLegacyDocumentData();
+    await expenseStore.ensureSchema();
+    runtimeSettings = await appDataStore.getSettings(defaultSettings);
+    let settingsChanged = removeLegacyMainUserSettings(runtimeSettings);
+    for (const companySettings of Object.values(runtimeSettings.perCompany || {})) {
+      for (const passwordField of ["smtpPass", "accountantSmtpPass", "imapPass"]) {
+        if (companySettings[passwordField] && companySettings[passwordField] !== "********"
+          && !isEncryptedText(companySettings[passwordField])) {
+          companySettings[passwordField] = encryptText(companySettings[passwordField]);
+          settingsChanged = true;
+        }
+      }
+    }
+    if (settingsChanged) await appDataStore.saveSettings(runtimeSettings);
+  } catch (error) {
+    console.error(`Migrácia JSON údajov do MariaDB zlyhala: ${error.message}`);
+    throw error;
+  }
+
+  app.listen(PORT, () => {
+    console.log(`Server beží na http://localhost:${PORT}`);
+    const initialSweep = setTimeout(() => {
+      void retryPendingDocumentArchives();
+    }, 30000);
+    initialSweep.unref();
+    const retryInterval = setInterval(() => {
+      void retryPendingDocumentArchives();
+    }, 6 * 60 * 60 * 1000);
+    retryInterval.unref();
+  });
+}
+
+startServer().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

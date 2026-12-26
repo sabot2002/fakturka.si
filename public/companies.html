@@ -78,6 +78,11 @@
         font-size: 14px;
         color: #555;
       }
+      .form-row.aligned-labels-row .form-group > label {
+        display: flex;
+        align-items: flex-end;
+        min-height: 2.5em;
+      }
       .form-group input {
         width: 100%;
         padding: 8px;
@@ -105,6 +110,10 @@
         border: 1px solid #ddd;
         padding: 5px;
         background: #fafafa;
+      }
+      @media (max-width: 560px) {
+        .form-row.aligned-labels-row { flex-wrap: wrap; }
+        .form-row.aligned-labels-row .form-group { min-width: 200px; }
       }
     </style>
   </head>
@@ -144,6 +153,36 @@
         </div>
         <div class="form-row">
           <div class="form-group">
+            <label for="fVatPayerType">DPH status firmy *</label>
+            <select id="fVatPayerType" required>
+              <option value="">-- Vyberte DPH status --</option>
+              <option value="NON_VAT_PAYER">Neplatiteľ DPH</option>
+              <option value="VAT_PAYER">Platiteľ DPH</option>
+              <option value="SECTION_7">Osoba registrovaná podľa § 7</option>
+              <option value="SECTION_7A">Osoba registrovaná podľa § 7a</option>
+              <option value="SECTION_7_AND_7A">Osoba registrovaná podľa § 7 aj § 7a</option>
+            </select>
+            <small id="vatStatusHelp" style="display:block; margin-top:6px; color:#666;">
+              Status určuje, či sa pri položkách dokladu smú účtovať sadzby DPH.
+            </small>
+            <small style="display:block; margin-top:6px; color:#666;">
+              Sadzbu vyberajte podľa konkrétneho tovaru alebo služby. Nulová sadzba sama osebe neurčuje oslobodenie ani prenesenie daňovej povinnosti.
+            </small>
+          </div>
+          <div class="form-group">
+            <label for="fVatTaxPeriod">Zdaňovacie obdobie DPH</label>
+            <select id="fVatTaxPeriod" disabled>
+              <option value="">-- Nezadané --</option>
+              <option value="MONTHLY">Mesačné</option>
+              <option value="QUARTERLY">Štvrťročné (ak spĺňate § 77)</option>
+            </select>
+            <small style="display:block; margin-top:6px; color:#666;">
+              Evidenčný údaj; program zatiaľ nezostavuje daňové výkazy. Štvrťročné obdobie nastavte len pri splnení podmienok § 77 zákona o DPH.
+            </small>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
             <label>Adresa</label><input type="text" id="fAddress" />
           </div>
           <div class="form-group">
@@ -161,10 +200,10 @@
             <label>Bankové spojenie (názov banky)</label><input type="text" id="fBankConnection" placeholder="Fio banka a.s." />
           </div>
         </div>
-        <div class="form-row">
+        <div class="form-row aligned-labels-row">
           <div class="form-group">
-            <label>Text pod firmou v PDF (DPH status) *</label>
-            <input type="text" id="fDphNote" value="Nie sme platcami DPH." />
+            <label>Vlastný text pod firmou v PDF</label>
+            <input type="text" id="fDphNote" />
           </div>
           <div class="form-group">
             <label>Zápis v registri</label>
@@ -172,7 +211,7 @@
           </div>
           <div class="form-group">
             <label>Text pod tabuľkou položiek</label>
-            <input type="text" id="fDphNoteBottom" value="Nie sme platca DPH." />
+            <input type="text" id="fDphNoteBottom" />
           </div>
           <div class="form-group">
             <label>Logo firmy</label>
@@ -194,6 +233,7 @@
             <th>IČO</th>
             <th>DIČ</th>
             <th>Mesto</th>
+            <th>DPH status</th>
             <th>Akcia</th>
           </tr>
         </thead>
@@ -204,6 +244,32 @@
     <script src="/navbar.js"></script>
     <script>
       let fLogoBase64String = "";
+      const vatStatusLabels = {
+        NON_VAT_PAYER: "Neplatiteľ DPH",
+        VAT_PAYER: "Platiteľ DPH",
+        SECTION_7: "§ 7",
+        SECTION_7A: "§ 7a",
+        SECTION_7_AND_7A: "§ 7 a § 7a",
+      };
+
+      function updateVatSettingsFields() {
+        const status = document.getElementById("fVatPayerType").value;
+        const isVatPayer = status === "VAT_PAYER";
+        const requiresVatId = status !== "" && status !== "NON_VAT_PAYER";
+        const taxPeriod = document.getElementById("fVatTaxPeriod");
+        taxPeriod.disabled = !isVatPayer;
+        taxPeriod.required = isVatPayer;
+        document.getElementById("fIcDph").required = requiresVatId;
+        document.getElementById("vatStatusHelp").textContent = isVatPayer
+          ? "Pri platiteľovi sa sadzba nastavuje na každej položke; aktuálne sadzby sú 23 %, 19 %, 5 % a 0 %."
+          : status === "NON_VAT_PAYER"
+            ? "Na tuzemských dokladoch sa DPH nevyčísľuje. Status sa zobrazí automaticky; poznámku môžete upraviť nižšie."
+            : requiresVatId
+              ? "Registrácia podľa § 7/§ 7a sama osebe neznamená postavenie platiteľa DPH pre tuzemské dodania."
+              : "Vyberte skutočný status podľa registrácie firmy na Finančnej správe.";
+      }
+
+      document.getElementById("fVatPayerType").addEventListener("change", updateVatSettingsFields);
 
       document.getElementById("fLogo").addEventListener("change", function (e) {
         const file = e.target.files[0];
@@ -220,10 +286,22 @@
 
       function loadCompanies() {
         fetch("/api/companies")
-          .then((res) => res.json())
+          .then((res) => {
+            if (!res.ok) {
+              throw new Error(res.status === 401
+                ? "Prihlásenie vypršalo. Prihláste sa znova."
+                : `Firmy sa nepodarilo načítať (HTTP ${res.status}).`);
+            }
+            return res.json();
+          })
           .then((data) => {
+            if (!Array.isArray(data)) throw new Error("Server vrátil neplatný zoznam firiem.");
             const tbody = document.getElementById("companiesBody");
             tbody.innerHTML = "";
+            if (data.length === 0) {
+              tbody.innerHTML = '<tr><td colspan="6">Nemáte priradenú žiadnu firmu. Požiadajte Administrátora o pridelenie prístupu.</td></tr>';
+              return;
+            }
             data.forEach((c) => {
               tbody.innerHTML += `
                         <tr>
@@ -231,10 +309,16 @@
                             <td>${c.ico || "-"}</td>
                             <td>${c.dic || "-"}</td>
                             <td>${c.city || "-"}</td>
+                              <td>${vatStatusLabels[c.vatPayerType] || "Nenastavený"}</td>
                             <td><button class="btn btn-warning btn-small" onclick='editCompany(${JSON.stringify(c).replace(/'/g, "&#39;")})'>Upraviť</button></td>
                         </tr>
                     `;
             });
+          })
+          .catch((error) => {
+            console.error("Nepodarilo sa načítať firmy", error);
+            document.getElementById("companiesBody").innerHTML =
+              `<tr><td colspan="6">${error.message}</td></tr>`;
           });
       }
 
@@ -244,14 +328,17 @@
         document.getElementById("fIco").value = company.ico || "";
         document.getElementById("fDic").value = company.dic || "";
         document.getElementById("fIcDph").value = company.icDph || "";
+        document.getElementById("fVatPayerType").value = company.vatPayerType || "";
+        document.getElementById("fVatTaxPeriod").value = company.vatTaxPeriod || "";
         document.getElementById("fAddress").value = company.address || "";
         document.getElementById("fCity").value = company.city || "";
         document.getElementById("fZip").value = company.zip || "";
         document.getElementById("fIban").value = company.iban || "";
         document.getElementById("fBankConnection").value = company.bankConnection || "";
-        document.getElementById("fDphNote").value = company.dphNote || "Nie sme platcami DPH.";
+        document.getElementById("fDphNote").value = isLegacyNonVatNote(company.dphNote) ? "" : company.dphNote || "";
         document.getElementById("fRegisterNote").value = company.registerNote || "";
-        document.getElementById("fDphNoteBottom").value = company.dphNoteBottom || "Nie sme platca DPH.";
+        document.getElementById("fDphNoteBottom").value = isLegacyNonVatNote(company.dphNoteBottom) ? "" : company.dphNoteBottom || "";
+        updateVatSettingsFields();
 
         fLogoBase64String = company.logoBase64 || "";
         const preview = document.getElementById("fLogoPreview");
@@ -277,6 +364,7 @@
         document.getElementById("cancelEditBtn").style.display = "none";
         fLogoBase64String = "";
         document.getElementById("fLogoPreview").style.display = "none";
+        updateVatSettingsFields();
       }
 
       document.getElementById("companyForm").addEventListener("submit", (e) => {
@@ -287,6 +375,8 @@
           ico: document.getElementById("fIco").value,
           dic: document.getElementById("fDic").value,
           icDph: document.getElementById("fIcDph").value,
+          vatPayerType: document.getElementById("fVatPayerType").value,
+          vatTaxPeriod: document.getElementById("fVatTaxPeriod").value,
           address: document.getElementById("fAddress").value,
           city: document.getElementById("fCity").value,
           zip: document.getElementById("fZip").value,
@@ -312,11 +402,17 @@
               resetForm();
               loadCompanies();
             } else {
-              alert("Chyba pri ukladaní.");
+              alert("Chyba pri ukladaní: " + (data.error || "Skontrolujte údaje."));
             }
           });
       });
 
+      function isLegacyNonVatNote(value) {
+        return ["nie sme platca dph", "nie sme platcami dph", "nie sme platiteľ dph", "nie sme platiteľom dph"]
+          .includes(String(value || "").trim().toLowerCase().replace(/\.$/, ""));
+      }
+
+      updateVatSettingsFields();
       loadCompanies();
     </script>
   </body>

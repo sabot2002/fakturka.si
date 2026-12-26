@@ -73,7 +73,7 @@
         <div class="top-nav-links"></div>
       </div>
             <div class="header">
-        <h1>Sklad / Cenník</h1>
+        <h1 id="catalogHeading">Sklad / Cenník</h1>
         <div style="display: flex; gap: 10px; align-items: center;">
           <button class="btn btn-primary" onclick="syncItems('sync')">Synchronizuj s fakturuj.si</button>
           
@@ -168,19 +168,38 @@
       let sortDir = "asc"; // Predvolene vzostupne
       const currencies = ["EUR", "CZK", "USD", "GBP", "PLN", "HUF"];
 
-      window.onload = () => { 
-          loadItems(); 
+      window.onload = async () => {
+          await window.globalCompanyReady;
+          const companySelect = document.getElementById("globalCompanySelect");
+          let previousCompanyId = companySelect?.value || localStorage.getItem("activeCompanyId") || "";
+          updateCatalogHeading();
+          companySelect?.addEventListener("change", async () => {
+              if (isDirty && !confirm("Máte neuložené zmeny v editore. Chcete ich zahodiť a prepnúť firmu?")) {
+                  companySelect.value = previousCompanyId;
+                  localStorage.setItem("activeCompanyId", previousCompanyId);
+                  return;
+              }
+              previousCompanyId = companySelect.value;
+              isDirty = false;
+              updateCatalogHeading();
+              await loadItems();
+              resetForm();
+          });
+          await loadItems();
           checkAdminRights();
       };
 
-      async function checkAdminRights() {
-          try {
-              const res = await fetch("/api/auth/status");
-              const data = await res.json();
-              const isAdmin = (data.user && data.user.isAdmin) || sessionStorage.getItem("adminPwd");
-              if (isAdmin) document.getElementById("adminActions").style.display = "flex";
-              else document.getElementById("adminActions").style.display = "none";
-          } catch (e) { console.error("Nepodarilo sa overiť admin práva", e); }
+      function updateCatalogHeading() {
+          const select = document.getElementById("globalCompanySelect");
+          const companyName = select?.value ? select.selectedOptions[0]?.textContent.trim() : "";
+          document.getElementById("catalogHeading").textContent = companyName
+              ? `Sklad / Cenník — ${companyName}`
+              : "Sklad / Cenník";
+      }
+
+      function checkAdminRights() {
+          const isAdminUnlocked = Number(sessionStorage.getItem("adminUnlockedUntil")) > Date.now();
+          document.getElementById("adminActions").style.display = isAdminUnlocked ? "flex" : "none";
       }
       
       function toggleSortDir() {
@@ -190,12 +209,30 @@
       }
 
       async function syncItems(action) {
+        let companyId = document.getElementById("globalCompanySelect")?.value || localStorage.getItem("activeCompanyId");
+        if (!companyId) return alert("Najprv vyberte firmu v hornom menu.");
+
+        const companySelect = document.getElementById("globalCompanySelect");
+        const companyName = companySelect?.selectedOptions[0]?.textContent.trim() || companyId;
+        try {
+            const settingsResponse = await fetch("/api/settings");
+            const settings = await settingsResponse.json();
+            if (!settingsResponse.ok) {
+                throw new Error(settings.error || "Nepodarilo sa načítať nastavenia.");
+            }
+            if (settings.fakturujApiAvailability?.[String(companyId)] !== true) {
+                return alert(`Firma ${companyName} nemá nastavené API.`);
+            }
+            if (settings.perCompany?.[String(companyId)]?.useFakturujApi === false) {
+                return alert(`API pre firmu ${companyName} je vypnuté v nastaveniach.`);
+            }
+        } catch (error) {
+            return alert(`Nepodarilo sa overiť API pre firmu ${companyName}: ${error.message}`);
+        }
+
         if (isDirty) {
             if (!confirm("Máte neuložené zmeny v editore. Chcete ich zahodiť a pokračovať v synchronizácii?")) return;
         }
-
-        let companyId = localStorage.getItem("activeCompanyId");
-        if (!companyId) return alert("Najprv vyberte aktívnu firmu v Dashboarde.");
 
         let confirmMsg = "";
         if (action === 'pull') confirmMsg = "POZOR: Táto akcia vymaže všetky lokálne položky a nahradí ich tými z Fakturuj.si. Pokračovať?";
@@ -246,10 +283,26 @@
         return true;
       }
 
-      function loadItems() {
-        fetch("/api/items")
-          .then(res => res.json())
-          .then(data => { allItems = data; renderList(); });
+      async function loadItems() {
+        const companyId = document.getElementById("globalCompanySelect")?.value || localStorage.getItem("activeCompanyId");
+        if (!companyId) {
+            allItems = [];
+            renderList();
+            return;
+        }
+
+        try {
+            const response = await fetch(`/api/items?companyId=${encodeURIComponent(companyId)}`);
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || "Nepodarilo sa načítať cenník.");
+            if (!Array.isArray(data)) throw new Error("Server vrátil neplatný cenník.");
+            allItems = data;
+            renderList();
+        } catch (error) {
+            allItems = [];
+            renderList();
+            showToast(`❌ ${error.message}`, true);
+        }
       }
 
       function renderList() {
@@ -476,7 +529,10 @@
         };
 
         const method = id ? "PUT" : "POST";
-        const url = id ? `/api/items/${id}` : "/api/items";
+        const companyId = document.getElementById("globalCompanySelect")?.value || localStorage.getItem("activeCompanyId");
+        if (!companyId) return alert("Najprv vyberte firmu v hornom menu.");
+        const companyQuery = `?companyId=${encodeURIComponent(companyId)}`;
+        const url = id ? `/api/items/${encodeURIComponent(id)}${companyQuery}` : `/api/items${companyQuery}`;
                 // Zistíme, či ide o novú položku (predtým, než resetForm vymaže ID)
         const isNew = !id; 
 
@@ -491,7 +547,7 @@
             isDirty = false;
             
             // Najprv načítame nové dáta zo servera, až potom resetujeme formulár
-            fetch("/api/items")
+            fetch(`/api/items?companyId=${encodeURIComponent(companyId)}`)
               .then(res => res.json())
               .then(newItems => {
                   allItems = newItems;
@@ -516,9 +572,11 @@
       function deleteItem() {
         const id = document.getElementById("itemId").value;
         if (!id) return;
+        const companyId = document.getElementById("globalCompanySelect")?.value || localStorage.getItem("activeCompanyId");
+        if (!companyId) return alert("Najprv vyberte firmu v hornom menu.");
         if (!confirm("Naozaj chcete vymazať túto položku?")) return;
 
-        fetch(`/api/items/${id}`, { method: "DELETE" })
+        fetch(`/api/items/${encodeURIComponent(id)}?companyId=${encodeURIComponent(companyId)}`, { method: "DELETE" })
           .then(res => res.json())
           .then(data => {
             if (data.success) {

@@ -219,9 +219,11 @@
                                 ${c.phone ? `<div>📞 ${c.phone}</div>` : ""}
                             </td>
                             <td><span style="font-size:12px; color:#666;">${compNames}</span></td>
-                            <td style="display: flex; gap: 5px;">
-                                <button class="btn btn-warning btn-small" onclick='editClient(${JSON.stringify(c).replace(/'/g, "&#39;")})'>Upraviť</button>
-                                <button class="btn btn-danger btn-small" onclick="deleteClient('${c.id}', '${c.name.replace(/'/g, "\\'")}')">Vymazať</button>
+                            <td>
+                                <div style="display: flex; gap: 5px;">
+                                    <button class="btn btn-warning btn-small" onclick='editClient(${JSON.stringify(c).replace(/'/g, "&#39;")})'>Upraviť</button>
+                                    <button class="btn btn-danger btn-small" onclick="deleteClient('${c.id}', '${c.name.replace(/'/g, "\\'")}')">Vymazať</button>
+                                </div>
                             </td>
                         </tr>
                     `;

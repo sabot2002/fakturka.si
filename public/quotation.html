@@ -53,6 +53,7 @@
         .summary,
         .custom-text-box,
         #itemDropdown,
+        #documentStateLockWarning,
         .modal,
         .sticky-header {
           display: none !important;
@@ -96,6 +97,33 @@
           margin-top: 20px;
           break-inside: avoid;
           page-break-inside: avoid;
+        }
+
+        .print-payment-summary-row {
+          display: flex;
+          align-items: flex-end;
+          justify-content: space-between;
+          gap: 18px;
+        }
+        .print-payment-summary-row .print-summary-wrapper {
+          flex: 1;
+          width: auto;
+        }
+        #p-payment-qr-block {
+          flex: 0 0 155px;
+          text-align: center;
+        }
+        #p-payment-qr {
+          display: block;
+          width: 150px;
+          height: 150px;
+          object-fit: contain;
+        }
+        #p-payment-qr-warning {
+          margin-top: 8px;
+          color: #8a4b08;
+          font-size: 10px;
+          text-align: right;
         }
 
         .print-summary-wrapper {
@@ -159,14 +187,11 @@
           Načítavam...
           <span id="autosaveMsg" class="autosave-badge">Uložené</span>
         </h1>
-        <div>
-          <button class="btn btn-secondary" onclick="preparePrint()">
+        <div class="editor-actions">
+          <button class="btn btn-secondary" id="printDocumentBtn" onclick="preparePrint()">
             🖨️ Vytlačiť / PDF
           </button>
-          <button class="btn btn-danger" onclick="discardDraft()">
-            Zahodiť
-          </button>
-          <a href="/dashboard.html" class="btn btn-secondary">Späť</a>
+          <a href="/dashboard.html" class="btn btn-danger">Späť</a>
 
           <button
             class="btn btn-primary"
@@ -192,6 +217,14 @@
           >
             Vytvoriť faktúru
           </button>
+          <button
+            class="btn btn-secondary"
+            id="createDpBtn"
+            style="display: none"
+            onclick="window.location.href = `/quotation.html?from_dp=${encodeURIComponent(currentSavedId)}`"
+          >
+            Vytvoriť dobropis
+          </button>
 
           <button
             class="btn btn-warning"
@@ -205,20 +238,44 @@
          <button class="btn btn-primary" id="downloadUblBtn" onclick="downloadXml()" style="background-color: #6f42c1; display: none;">
            📥 Stiahnuť UBL (XML)
          </button>
-          <button class="btn btn-success" id="pushToFakturujBtn" onclick="pushToFakturuj()" style="background-color: #0056b3; display: none;">
-            🚀 Odoslať do Fakturuj.si
-          </button>
-          
           <button class="btn btn-primary" id="sendEmailBtn" onclick="openEmailModal()" style="background-color: #17a2b8; display: none;">
-            ✉️ Odoslať zákazníkovi
+            Odoslať
           </button>
 
-          <button class="btn btn-success" onclick="saveQuotation(false)">
+          <button class="btn btn-success" id="saveQuotationBtn" onclick="saveQuotation(false)">
             Uložiť
           </button>
         </div>
       </div>
+      <div
+        id="fakturujNextStepNotice"
+        role="status"
+        hidden
+        style="margin:0 0 12px; padding:12px 16px; border:1px solid #e0a800; border-radius:6px; background:#fff3cd; color:#664d03; font-weight:600;"
+      >
+        Zálohová faktúra ešte nie je synchronizovaná s Fakturuj.si.
+        Kliknite na „Odoslať“ a vykonajte najprv synchronizáciu.
+      </div>
+      <section
+        id="documentWorkflowStatus"
+        hidden
+        aria-live="polite"
+        style="margin:0 0 12px; padding:12px 16px; border:1px solid #cbd5e1; border-radius:6px; background:#f8fafc;"
+      >
+        <strong>Stav dokladu</strong>
+        <p id="documentWorkflowNextAction" style="margin:6px 0;"></p>
+        <ul id="documentWorkflowSummarySteps" style="margin:0; padding-left:20px;"></ul>
+      </section>
+      <p id="creditNoteHelp" style="display:none; margin:0 0 12px; color:#5b3a00; background:#fff3cd; padding:10px 12px; border-radius:4px;">
+        Pôvodné položky sú predvyplnené. Pre čiastočný dobropis upravte alebo odstráňte položky; suma sa kontroluje voči zostávajúcej hodnote pôvodnej faktúry.
+      </p>
     </div>
+
+    <div
+      id="documentStateLockWarning"
+      role="alert"
+      style="display:none; margin:12px 0; padding:12px 16px; border:1px solid #e0a800; border-radius:6px; background:#fff3cd; color:#664d03; font-weight:600;"
+    ></div>
 
     <!-- TLAČOVÁ ŠABLÓNA -->
     <div id="printSection">
@@ -247,6 +304,9 @@
         >
           <span id="p-doc-type-title">Cenová ponuka:</span>
           <span id="p-doc-number">-</span>
+          <div id="p-credit-note-reference" style="display:none; margin-top:4px; font-size:12px;">
+            Dobropis k faktúre: <strong id="p-credit-note-original"></strong>
+          </div>
         </div>
       </div>
 
@@ -402,19 +462,19 @@
           <tr>
             <td class="label">IBAN:</td>
             <td class="value" id="p-iban"></td>
-            <td class="label">Dátum dodania:</td>
+            <td class="label" id="p-delivery-label">Dátum dodania:</td>
             <td class="value" id="p-delivery-date"></td>
           </tr>
           <tr>
             <td class="label">Variabilný symbol:</td>
             <td class="value" id="p-vs"></td>
-            <td class="label">Dátum splatnosti:</td>
+            <td class="label" id="p-validity-label">Dátum splatnosti:</td>
             <td class="value" id="p-date-valid-2"></td>
           </tr>
           <tr>
             <td class="label">Konštantný symbol:</td>
             <td class="value" id="p-ks"></td>
-            <td class="label">Spôsob platby:</td>
+            <td class="label" id="p-payment-method-label">Spôsob platby:</td>
             <td class="value" id="p-payment-method-2"></td>
           </tr>
         </table>
@@ -427,10 +487,10 @@
             <th style="width: 39%; text-align: left">Názov položky</th>
             <th style="width: 8%">Počet</th>
             <th style="width: 6%">MJ</th>
-            <th style="width: 12%">Cena<br />bez DPH / MJ</th>
+            <th style="width: 12%" id="print-price-heading">Cena<br />bez DPH / MJ</th>
             <th style="width: 8%">Zľava</th>
-            <th style="width: 8%">DPH</th>
-            <th style="width: 14%">Cena<br />s DPH</th>
+            <th style="width: 8%" id="p-vat-rate-heading" class="vat-print-column">DPH</th>
+            <th style="width: 14%" id="print-total-heading">Cena<br />s DPH</th>
           </tr>
         </thead>
         <tbody id="printItemsBody"></tbody>
@@ -442,9 +502,13 @@
       ></div>
 
       <div class="print-bottom-block">
-        <div class="print-summary-wrapper">
-          <div class="print-summary-box">
-            <div style="display: flex; border-bottom: 1px solid #000">
+        <div class="print-payment-summary-row">
+          <div id="p-payment-qr-block" style="display: none">
+            <img id="p-payment-qr" alt="QR kód na úhradu faktúry" />
+          </div>
+          <div class="print-summary-wrapper">
+            <div class="print-summary-box">
+            <div id="p-vat-summary-row" class="vat-print-column" style="display: flex; border-bottom: 1px solid #000">
               <div style="padding: 5px 10px; width: 60%; font-weight: bold">
                 DPH
               </div>
@@ -462,7 +526,7 @@
             </div>
             <div style="display: flex; border-bottom: 1px solid #000">
               <div style="padding: 5px 10px; width: 60%; font-weight: bold">
-                Spolu
+                <span id="p-subtotal-label">Spolu</span>
               </div>
               <div
                 style="
@@ -481,7 +545,7 @@
               id="p-advance-row"
             >
               <div style="padding: 5px 10px; width: 60%; font-weight: bold">
-                Zaplatená záloha:
+                <span id="p-advance-label">Zaplatená záloha:</span>
               </div>
               <div
                 style="
@@ -514,7 +578,7 @@
             </div>
             <div style="display: flex; background: #f2f2f2">
               <div style="padding: 5px 10px; width: 60%; font-weight: bold">
-                CELKOVÁ SUMA s DPH
+                <span id="p-grandtotal-label">CELKOVÁ SUMA s DPH</span>
               </div>
               <div
                 style="
@@ -530,6 +594,8 @@
               </div>
             </div>
           </div>
+        </div>
+        <div id="p-payment-qr-warning" style="display: none"></div>
         </div>
       </div>
 
@@ -578,6 +644,9 @@
     </div>
 
     <div class="card">
+      <div id="vatProfileWarning" role="alert" style="display:none; margin:0 0 15px; padding:10px 12px; color:#856404; background:#fff3cd; border:1px solid #ffeeba; border-radius:4px;">
+        DPH status firmy nie je nastavený. Pred vytvorením dokladu ho vyberte v časti Moje firmy.
+      </div>
       <div class="form-row">
         <div class="form-group">
           <label>Dodávateľ</label>
@@ -622,7 +691,7 @@
         <div class="form-group" id="cpStatusGroup" style="display: none;">
           <label>Stav CP (Fakturuj.si)</label>
           <div style="display: flex; align-items: center; gap: 10px;">
-              <select id="remoteStatusSelect" class="status-select status-CREATED" onchange="if(currentSavedId) { updateRemoteStatus(this.value); updateCpStatusVisuals(); } else saveDraft();" style="flex: 1;">
+              <select id="remoteStatusSelect" class="status-select status-CREATED" onchange="updateQuotationStatus(this)" style="flex: 1;">
                 <option value="CREATED">Vytvorená</option>
                 <option value="SENT">Odoslaná</option>
                 <option value="ACCEPTED">Schválená</option>
@@ -632,17 +701,23 @@
                 <option value="CONVERTED_TO_INVOICE" disabled>Vyfakturovaná (Systém)</option>
               </select>
               <span id="cpStatusWarning" title="CP schválená, je možné vytvoriť faktúru." style="display: none; color: #dc3545; font-size: 24px; cursor: help; animation: blinker 1s linear infinite;">⚠️</span>
+              <span id="cpSendCustomerWarning" class="send-customer-warning" role="img" aria-label="Ďalší krok: odoslať zákazníkovi" title="Cenová ponuka je synchronizovaná. Ďalší krok: odoslať zákazníkovi." style="display:none;"></span>
           </div>
+          <small id="cpStatusHelp" class="cp-status-help" style="display:block; margin-top:6px;"></small>
         </div>
 
-        <!-- NOVÉ: Zaškrtávacie políčko Zaplatená -->
-        <div class="form-group" id="paidStatusGroup" style="display: none;">
-          <label style="display:flex; align-items:center; cursor:pointer; margin-top: 25px;">
-            <input type="checkbox" id="isPaidCheckbox" onchange="togglePaidStatus()" style="width: 18px; height: 18px; margin-right: 8px;">
-            Zaplatená
-          </label>
+        <div class="form-group" id="invoiceStatusGroup" style="display: none;">
+          <label for="invoiceStatusSelect">Stav dokladu</label>
+          <select id="invoiceStatusSelect" class="status-select" onchange="updateInvoiceStatus(this.value, this)"></select>
+          <button type="button" class="btn btn-success btn-small" id="saveInvoiceStatusBtn" onclick="saveInvoiceStatus()" style="display:none; margin-top:8px;">
+            Uložiť stav
+          </button>
+          <small id="invoiceStatusHelp" style="display:block; margin-top:6px; color:#666;"></small>
         </div>
-
+      </div>
+      <div id="advancePaymentsHistory" style="display:none; margin-top:12px; padding:12px; background:#f8f9fa; border:1px solid #e1e5e9; border-radius:6px;">
+        <strong>Prijaté platby</strong>
+        <ul id="advancePaymentHistoryList" style="margin:8px 0 0; padding-left:20px;"></ul>
       </div>
     </div>
 
@@ -655,11 +730,11 @@
             <th>Popis položky</th>
             <th width="70">Množ.</th>
             <th width="70">MJ</th>
-            <th width="110">Cena bez DPH</th>
+            <th width="110" id="itemPriceHeading">Cena bez DPH</th>
             <th width="80">Zľava %</th>
-            <th width="80">DPH %</th>
-            <th width="110">Spolu s DPH</th>
-            <th width="90"></th>
+            <th width="80" class="vat-column">DPH %</th>
+            <th width="110" id="itemTotalHeading">Spolu s DPH</th>
+            <th width="140"></th>
           </tr>
         </thead>
         <tbody id="itemsBody"></tbody>
@@ -673,23 +748,23 @@
     <div class="summary">
       <table class="summary-table">
         <tr>
-          <td>Medzisúčet (bez DPH):</td>
+          <td id="subtotalLabel">Medzisúčet (bez DPH):</td>
           <td id="subtotal">0.00 €</td>
         </tr>
         <tr>
           <td>Zľava:</td>
           <td id="discountTotal">0.00 €</td>
         </tr>
-        <tr>
+        <tr id="editorVatSummaryRow">
           <td>DPH:</td>
           <td id="vatTotal">0.00 €</td>
         </tr>
         <tr id="advancePaymentRow" style="display: none">
-          <td>Zaplatená záloha:</td>
+          <td id="advancePaymentLabel">Zaplatená záloha:</td>
           <td id="advancePaymentTotal" style="color: #dc3545">-0.00 €</td>
         </tr>
         <tr class="total-row">
-          <td>Celkom k úhrade:</td>
+          <td id="grandTotalLabel">Celkom k úhrade:</td>
           <td id="grandTotal">0.00 €</td>
         </tr>
       </table>
@@ -697,19 +772,77 @@
     <div class="custom-text-box" id="customTextBox" style="display: none"></div>
 
     <script src="/navbar.js"></script>
+    <script src="/fakturujWorkflow.js"></script>
     <script src="/quotation_main.js"></script>
     <script src="/quotation_ui.js"></script>
     <script src="/quotation_api.js"></script>
+    <script src="/payment.js" defer></script>
+
+    <dialog id="advancePaymentDialog" style="border:0; border-radius:8px; padding:24px; width:min(440px, calc(100% - 48px)); box-shadow:0 8px 30px rgba(0,0,0,.25);">
+      <form id="advancePaymentForm">
+        <h2 style="margin:0 0 8px; color:#0056b3;">Zaevidovať prijatú platbu</h2>
+        <p style="margin:0; color:#555;">Zostávajúca suma: <strong id="advancePaymentRemaining"></strong></p>
+        <input type="hidden" id="advancePaymentDocumentId">
+        <label for="advancePaymentAmountInput" style="display:block; font-weight:bold; margin:14px 0 5px;">Prijatá suma (€)</label>
+        <input type="number" id="advancePaymentAmountInput" min="0.01" step="0.01" required style="box-sizing:border-box; width:100%; padding:10px; border:1px solid #ccc; border-radius:4px; font-size:16px;">
+        <label for="advancePaymentDateInput" style="display:block; font-weight:bold; margin:14px 0 5px;">Skutočný dátum prijatia</label>
+        <input type="date" id="advancePaymentDateInput" required style="box-sizing:border-box; width:100%; padding:10px; border:1px solid #ccc; border-radius:4px; font-size:16px;">
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
+          <button type="button" class="btn btn-secondary" onclick="document.getElementById('advancePaymentDialog').close()">Zrušiť</button>
+          <button type="submit" class="btn btn-primary">Zaevidovať platbu</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="remoteInvoicePaymentDialog" oncancel="cancelRemoteInvoicePayment()" style="border:0; border-radius:8px; padding:24px; width:min(480px, calc(100% - 48px)); box-shadow:0 8px 30px rgba(0,0,0,.25);">
+      <form id="remoteInvoicePaymentForm" onsubmit="submitRemoteInvoicePayment(event)">
+        <h2 id="remoteInvoicePaymentTitle" style="margin:0 0 8px; color:#0056b3;">Zaevidovať úhradu</h2>
+        <p id="remoteInvoicePaymentDescription" style="margin:0; color:#555;"></p>
+        <label for="remoteInvoicePaymentDate" style="display:block; font-weight:bold; margin:14px 0 5px;">Dátum úhrady</label>
+        <input type="date" id="remoteInvoicePaymentDate" required style="box-sizing:border-box; width:100%; padding:10px; border:1px solid #ccc; border-radius:4px; font-size:16px;">
+        <div id="remoteInvoicePaymentFields">
+          <label for="remoteInvoicePaymentMethod" style="display:block; font-weight:bold; margin:14px 0 5px;">Spôsob úhrady</label>
+          <select id="remoteInvoicePaymentMethod" required onchange="updateRemotePaymentFields()" style="box-sizing:border-box; width:100%; padding:10px; border:1px solid #ccc; border-radius:4px; font-size:16px;">
+            <option value="BANK_TRANSFER">Bankový prevod</option>
+            <option value="CASH">Hotovosť</option>
+            <option value="CARD">Platobná karta</option>
+            <option value="ONLINE_PAYMENT">Online platba</option>
+            <option value="CASH_ON_DELIVERY">Dobierka</option>
+            <option value="DIRECT_DEBIT">Inkaso</option>
+            <option value="QR_PAYMENT">QR platba</option>
+            <option value="CHECK">Šek</option>
+          </select>
+          <div id="remoteInvoicePaymentBankRow">
+            <label for="remoteInvoicePaymentBankAccount" style="display:block; font-weight:bold; margin:14px 0 5px;">Uhradené na účet (IBAN)</label>
+            <input type="text" id="remoteInvoicePaymentBankAccount" maxlength="42" autocomplete="off" style="box-sizing:border-box; width:100%; padding:10px; border:1px solid #ccc; border-radius:4px; font-size:16px;">
+          </div>
+          <label for="remoteInvoicePaymentReference" style="display:block; font-weight:bold; margin:14px 0 5px;">Referencia platby</label>
+          <input type="text" id="remoteInvoicePaymentReference" maxlength="64" style="box-sizing:border-box; width:100%; padding:10px; border:1px solid #ccc; border-radius:4px; font-size:16px;">
+          <small style="display:block; margin-top:8px; color:#666;">Fakturuj.si ukladá spôsob úhrady do poznámky platby; účet a referenciu odošle ako samostatné údaje.</small>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
+          <button type="button" class="btn btn-secondary" onclick="cancelRemoteInvoicePayment()">Zrušiť</button>
+          <button type="submit" class="btn btn-primary" id="remoteInvoicePaymentSubmit">Potvrdiť a synchronizovať</button>
+        </div>
+      </form>
+    </dialog>
 
         <!-- MODÁLNE OKNO PRE E-MAIL -->
     <div id="emailModal" class="modal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); z-index: 2000;">
       <div style="background: white; max-width: 800px; margin: 40px auto; padding: 30px; border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.2); display: flex; flex-direction: column; max-height: 90vh;">
-        <h2 style="margin-top:0; color:#0056b3;">Odoslať e-mail zákazníkovi</h2>
+        <h2 id="emailModalTitle" style="margin-top:0; color:#0056b3;">Odoslať e-mail zákazníkovi</h2>
+        <div id="accountantSenderRow" style="display:none; margin-bottom:15px;">
+          <label for="sendFromAccountant" style="display:flex; align-items:center; gap:8px; color:#dc3545; font-weight:bold;">
+            <input type="checkbox" id="sendFromAccountant" style="width:18px; height:18px;">
+            Odoslať z e-mailu účtovníka
+          </label>
+        </div>
         
         <div style="display: flex; gap: 20px; margin-bottom: 15px;">
             <div style="flex: 1;">
               <label style="display:block; margin-bottom:5px; font-weight:bold; font-size:14px;">Komu:</label>
-              <input type="text" id="emailTo" readonly style="width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; background:#f4f7f6; font-size: 14px;" />
+              <input type="email" id="emailTo" multiple required placeholder="napr. prvy@firma.sk, druhy@firma.sk" style="width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px;" />
+              <small style="display:block; margin-top:4px; color:#666;">Viac adries oddeľte čiarkou.</small>
             </div>
             <div style="flex: 2;">
               <label style="display:block; margin-bottom:5px; font-weight:bold; font-size:14px;">Predmet:</label>
@@ -733,7 +866,7 @@
                 <button type="button" class="btn btn-small" style="background: #6f42c1; padding: 2px 8px; font-size: 12px;" onclick="downloadPdfFromModal()">📥 Stiahnuť</button>
             </div>
             
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
+            <div id="emailXmlAttachmentRow" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
                 <div style="display: flex; align-items: center; gap: 10px;">
                     <input type="checkbox" id="attachXml" checked style="width: 18px; height: 18px;">
                     <label for="attachXml" style="font-size: 14px; margin: 0;">XML (Peppol z Fakturuj.si)</label>
@@ -745,9 +878,32 @@
             <input type="file" id="emailCustomAttachments" multiple style="font-size: 14px;" onchange="handleCustomAttachments(this)">
             <ul id="emailAttachments" style="margin-top: 5px; padding-left: 20px; font-size: 14px; margin-bottom: 0;"></ul>
         </div>
+
+        <section id="dispatchWorkflow" style="margin-bottom:16px; padding:14px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px;">
+          <h3 style="margin:0 0 8px; font-size:16px;">Stav a ďalšie kroky</h3>
+          <p id="dispatchWorkflowNextAction" style="margin:0 0 8px; font-weight:600;"></p>
+          <ol id="dispatchWorkflowSteps" style="margin:0; padding-left:22px;"></ol>
+          <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
+            <button class="btn btn-primary" id="pushToFakturujBtn" onclick="pushToFakturuj()" style="background-color:#0056b3; display:none;">
+              🚀 Odoslať do Fakturuj.si
+            </button>
+            <button class="btn btn-warning" id="retryXmlEmailBtn" onclick="openXmlRetryModal()" style="display:none;">
+              ⚠️ Odoslať chýbajúce XML
+            </button>
+            <button type="button" class="btn btn-secondary" id="recordAdvancePaymentBtn" onclick="recordAdvancePaymentFromEditor()" style="display:none;">
+              Zaevidovať platbu
+            </button>
+          </div>
+          <small id="dispatchEmailBlockedHelp" style="display:none; margin-top:8px; color:#8a4b00;"></small>
+        </section>
         
+        <small id="manualCustomerSendHelp" style="display:block; margin-bottom:12px; color:#666;">
+          Dokument stiahnite cez odkaz vyššie a po manuálnom odoslaní označte stav tlačidlom „Odoslať inak“.
+          Táto voľba iba zaznamená odoslanie lokálne; neodošle e-mail, nezmení stav vo Fakturuj.si ani neodošle doklad na Finančnú správu.
+        </small>
         <div style="display: flex; justify-content: flex-end; gap: 10px;">
             <button class="btn btn-secondary" onclick="document.getElementById('emailModal').style.display = 'none'">Zrušiť</button>
+            <button type="button" class="btn btn-warning" id="manualCustomerSendBtn" onclick="markCustomerSentManually()">Odoslať inak</button>
             <button class="btn btn-success" onclick="sendEmailFromModal()" id="sendEmailConfirmBtn">Odoslať e-mail</button>
         </div>
       </div>
