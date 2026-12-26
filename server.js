@@ -111,6 +111,7 @@ const expenseArchive = createExpenseArchive({
 });
 const settingsPath = path.join(dataDir, "settings.json");
 fs.mkdirSync(dataDir, { recursive: true });
+console.info(`Používam dátový adresár: ${dataDir}`);
 
 async function archiveRemoteDocumentArtifacts(document, apiConfig = getConfiguredApiConfig(document.companyId)) {
   if (!apiConfig || !document.remoteId) return { stored: [], pending: [], errors: [] };

@@ -1351,7 +1351,6 @@ async function migrateLegacyData(dataDirectory, defaultSettings) {
   const settingsPath = path.join(dataDirectory, "settings.json");
   const companiesPath = path.join(dataDirectory, "companies.json");
   const clientsPath = path.join(dataDirectory, "clients.json");
-  const itemsPath = path.join(dataDirectory, "items.json");
   const counterPath = path.join(dataDirectory, "counter.json");
 
   const connection = await getConnection();
@@ -1408,35 +1407,6 @@ async function migrateLegacyData(dataDirectory, defaultSettings) {
   }
 
   if (hasLegacyImportCompleted) return;
-
-  if (fs.existsSync(itemsPath)) {
-    const legacyItems = JSON.parse(fs.readFileSync(itemsPath, "utf8"));
-    const companies = await getCompanies();
-    for (const company of companies) {
-      const items = await getCatalogItems(company.id);
-      if (items.length === 0) await replaceCatalogItems(company.id, legacyItems);
-    }
-  }
-
-  const companyItemsDirectory = path.join(dataDirectory, "company-items");
-  if (fs.existsSync(companyItemsDirectory)) {
-    const companies = await getCompanies();
-    for (const company of companies) {
-      const hash = require("node:crypto")
-        .createHash("sha256")
-        .update(String(company.id))
-        .digest("hex");
-      const filePath = path.join(companyItemsDirectory, `${hash}.json`);
-      if (!fs.existsSync(filePath)) continue;
-      const existingItems = await getCatalogItems(company.id);
-      if (existingItems.length === 0) {
-        await replaceCatalogItems(
-          company.id,
-          JSON.parse(fs.readFileSync(filePath, "utf8")),
-        );
-      }
-    }
-  }
 
   if (fs.existsSync(counterPath)) {
     const counters = JSON.parse(fs.readFileSync(counterPath, "utf8"));
