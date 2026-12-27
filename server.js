@@ -38,6 +38,8 @@ const {
   hasAdvanceInvoicePayments,
 } = require("./documentStatus");
 const { createDocumentArchive } = require("./documentArchive");
+const { canAdminUnlockDocument } = require("./public/documentAdminActions");
+const { hasLinkedChildDocument } = require("./documentRelations");
 const { validateCreditNote } = require("./creditNote");
 const { fetchRemoteUbl, getRemoteCollection, getRemoteDocumentType } = require("./fakturujDocument");
 const {
@@ -2502,6 +2504,10 @@ app.post("/api/documents/:id/lock", async (req, res) => {
     const databaseDocument = await documentStore.getByRouteId(req.params.id);
     if (databaseDocument) {
       const isAdmin = isAdminRequest(req);
+      const documentType = String(databaseDocument.docType || "").toUpperCase();
+      if (req.body.lock === false && isAdmin && !canAdminUnlockDocument(documentType)) {
+        return res.status(409).json({ error: "Vystavený daňový doklad nemožno odomknúť." });
+      }
       if (!isAdmin && databaseDocument.isLocked && req.body.lock === false) {
         return res.status(403).json({ error: "Zamknutý dokument môže odomknúť iba administrátor." });
       }
@@ -2513,7 +2519,9 @@ app.post("/api/documents/:id/lock", async (req, res) => {
     if (!filePath) return res.status(404).json({ error: "Nenájdené" });
     const parser = new XMLParser(); const builder = new XMLBuilder({ format: true });
     const jsonObj = parser.parse(fs.readFileSync(filePath, "utf8"));
-    if (jsonObj.document.docType === "DDP" && req.body.lock === false) {
+    const isAdmin = isAdminRequest(req);
+    if (req.body.lock === false
+      && !canAdminUnlockDocument(jsonObj.document.docType)) {
       return res.status(409).json({ error: "Vystavený daňový doklad nemožno odomknúť." });
     }
     if (jsonObj.document.docType === "ZP" && req.body.lock === false) {
@@ -2521,11 +2529,10 @@ app.post("/api/documents/:id/lock", async (req, res) => {
         jsonObj.document.companyId,
         jsonObj.document.number,
       );
-      if (summary.paidTotal > 0) {
+      if (summary.paidTotal > 0 && !isAdmin) {
         return res.status(409).json({ error: "Zálohovú faktúru s evidovanými platbami nemožno odomknúť." });
       }
     }
-    const isAdmin = isAdminRequest(req);
     if (!isAdmin && (jsonObj.document.isPaid === true || jsonObj.document.isPaid === "true") && req.body.lock === false) {
       return res.status(403).json({ error: "Zaplatený doklad nemožno odomknúť bez administrátorského hesla." });
     }
@@ -2856,7 +2863,20 @@ app.delete("/api/documents/:id", async (req, res) => {
       : null;
     const doc = databaseDocument || fileDocument;
     const isAdmin = isAdminRequest(req);
+    const docType = String(doc.docType || "").toUpperCase()
+      || (String(doc.number || "").includes("CP") ? "CP"
+        : String(doc.number || "").includes("ZP") ? "ZP"
+          : String(doc.number || "").includes("PP") ? "PP" : "");
 
+    if (docType === "CP"
+      && hasLinkedChildDocument(
+        path.join(dataDir, "documents"),
+        `${doc.companyId}_${doc.number}`,
+      )) {
+      return res.status(409).json({
+        error: "Cenovú ponuku previazanú s ďalším dokladom nemožno vymazať.",
+      });
+    }
     if (doc.isLocked === true || doc.isLocked === "true") {
       return res.status(403).json({ error: "Dokument je zamknutý." });
     }
@@ -2866,10 +2886,6 @@ app.delete("/api/documents/:id", async (req, res) => {
 
     let remoteDeleteConfirmed = false;
     if (doc.remoteId) {
-      const docType = doc.docType
-        || (String(doc.number || "").includes("PP") ? "PP"
-          : String(doc.number || "").includes("ZP") ? "ZP"
-            : "CP");
       const resourceByType = {
         CP: "quotations",
         ZP: "advance-invoices",

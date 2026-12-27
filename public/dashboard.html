@@ -307,6 +307,7 @@
     </dialog>
 
     <script src="/navbar.js"></script>
+    <script src="/documentAdminActions.js"></script>
     <script src="/appVersion.js"></script>
     <script src="/payment.js"></script>
     <script src="/fakturujWorkflow.js"></script>
@@ -487,7 +488,13 @@
         
         const isLocked = doc.isLocked === true || doc.isLocked === "true";
         const isPaid = doc.isPaid === true || doc.isPaid === "true";
-        const isActuallyLocked = isLocked || isPaid;
+        const isAdminMode = (currentUser && currentUser.isAdmin)
+          || Number(sessionStorage.getItem("adminUnlockedUntil")) > Date.now();
+        const isActuallyLocked = window.documentAdminActions.isEffectivelyLocked({
+          isLocked,
+          isPaid,
+          isAdmin: isAdminMode,
+        });
 
         const childDocs = allDocs.filter((d) => String(d.parentDocument) === String(uniqueId));
         const hasZpChild = childDocs.some((d) => (d.docType || "CP") === "ZP");
@@ -533,13 +540,13 @@
           ? `<span class="workflow-indicator workflow-next-${escapeHtmlAttribute(workflow.nextStepId)} ${workflow.attention ? "is-actionable" : "is-waiting"} ${workflow.nextStepStatus === "blocked" || workflow.nextStepStatus === "failed" ? "is-blocked" : ""}" role="img" tabindex="0" aria-label="${escapeHtmlAttribute(`Nasleduje: ${workflow.nextAction}`)}" title="${escapeHtmlAttribute(workflowTooltip)}"><span class="workflow-indicator-triangle"></span></span>`
           : "";
 
-        const isAdminMode = (currentUser && currentUser.isAdmin)
-          || Number(sessionStorage.getItem("adminUnlockedUntil")) > Date.now();
-        const isZpWithPp = dType === "ZP" && hasPpChild;
-        const canEditLock = isAdminMode && !isZpWithPp;
+        const canEditLock = isAdminMode && window.documentAdminActions.canAdminUnlockDocument(dType);
 
         const hasRecordedAdvancePayments = dType === "ZP" && Number(doc.paidTotal) > 0;
-        let lockDisabled = isActuallyLocked && (!canEditLock || dType === "DDP" || hasRecordedAdvancePayments) ? "disabled" : "";
+        let lockDisabled = isActuallyLocked
+          && (!canEditLock || dType === "DDP" || (hasRecordedAdvancePayments && !isAdminMode))
+          ? "disabled"
+          : "";
         const rStatus = String(doc.remoteStatus || "CREATED").toUpperCase();
         const companySettings = appSettings.perCompany?.[String(doc.companyId)] || {};
         const usesFakturujApi = appSettings.fakturujApiAvailability?.[String(doc.companyId)] === true
@@ -640,7 +647,13 @@
           : "Otvoriť";
         let actionBtns = `<a href="/quotation.html?id=${encodeURIComponent(uniqueId)}" class="btn btn-primary btn-small">${openLabel}</a>`;
         
-        const canDelete = (!isLocked && !isPaid);
+        const canDelete = window.documentAdminActions.canDeleteDocument({
+          isAdmin: isAdminMode,
+          isLocked,
+          isPaid,
+          docType: dType,
+          hasLinkedDocuments: childDocs.length > 0,
+        });
         if (canDelete) {
           actionBtns += ` <button class="btn btn-danger btn-small" onclick="deleteDoc('${uniqueId}', '${doc.createdBy}', ${isPaid})">Vymazať</button>`;
         } else if (isPaid) {
