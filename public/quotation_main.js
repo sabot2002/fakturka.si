@@ -211,7 +211,13 @@ function initEditor(idParam, draftParam, fromParam, defaultCompanyId, fromZpPara
     if (idParam) {
     currentSavedId = idParam;
     const displayId = getDisplayId(idParam);
-    document.getElementById("pageTitle").innerHTML = `Editor: ${displayId} <span id="autosaveMsg" class="autosave-badge">Uložené</span>`;
+    const pageTitle = document.getElementById("pageTitle");
+    pageTitle.replaceChildren(document.createTextNode(`Editor: ${displayId} `));
+    const autosaveBadge = document.createElement("span");
+    autosaveBadge.id = "autosaveMsg";
+    autosaveBadge.className = "autosave-badge";
+    autosaveBadge.textContent = "Uložené";
+    pageTitle.appendChild(autosaveBadge);
     loadSavedDocument(currentSavedId).then(() => {
         // Ak stránku otvára Puppeteer na generovanie PDF, pripravíme ju na tlač (bez otvorenia dialógu)
         if (new URLSearchParams(window.location.search).get("generate_pdf") === "true") {
@@ -236,7 +242,7 @@ function initEditor(idParam, draftParam, fromParam, defaultCompanyId, fromZpPara
   } else if (fromZpParam) {
     docType = "VF"; parentZpDocument = fromZpParam;
     const displayZp = getDisplayId(fromZpParam);
-    document.getElementById("pageTitle").innerHTML = `Nová vyúčtovacia faktúra (zo ${displayZp})`;
+    document.getElementById("pageTitle").textContent = `Nová vyúčtovacia faktúra (zo ${displayZp})`;
     
     const statusGroup = document.getElementById("cpStatusGroup");
     if (statusGroup) statusGroup.style.display = "none";
@@ -253,6 +259,7 @@ function initEditor(idParam, draftParam, fromParam, defaultCompanyId, fromZpPara
           document.getElementById("companySelect").value = companyId;
           setActiveCompany(companyId);
           loadSklad(companyId);
+          filterClientsForCompany(companyId);
           document.getElementById("clientSelect").value = zpDoc.clientId || "";
           currentCompanySnapshot = zpDoc.companySnapshot || null; currentClientSnapshot = zpDoc.clientSnapshot || null;
           if (currentCompanySnapshot) {
@@ -267,14 +274,14 @@ function initEditor(idParam, draftParam, fromParam, defaultCompanyId, fromZpPara
               const tr = document.createElement("tr");
               tr.innerHTML = `
                 <td><input type="checkbox" class="select-item"></td>
-                <td><input type="text" class="item-code" value="${item.code || ""}" readonly style="background-color: #f8f9fa; border: none; padding: 5px;"></td>
-                <td><input type="text" class="item-desc" value="${item.description || ""}" oninput="handleItemSearch(this)" autocomplete="off"></td>
-                <td><input type="number" value="${item.quantity || 1}" min="1" class="item-qty" onchange="calculateTotals()"></td>
-                <td><input type="text" value="${item.unit || "ks"}" class="item-unit"></td>
-                <td><input type="number" value="${item.price || 0}" step="0.01" min="0" class="item-price" onchange="calculateTotals()"></td>
-                <td><input type="number" value="${item.discount || 0}" min="0" max="100" class="item-discount" onchange="calculateTotals()"></td>
+                <td><input type="text" class="item-code" value="${escapeHtml(item.code || "")}" readonly style="background-color: #f8f9fa; border: none; padding: 5px;"></td>
+                <td><input type="text" class="item-desc" value="${escapeHtml(item.description || "")}" oninput="handleItemSearch(this)" autocomplete="off"></td>
+                <td><input type="number" value="${escapeHtml(item.quantity || 1)}" min="1" class="item-qty" onchange="calculateTotals()"></td>
+                <td><input type="text" value="${escapeHtml(item.unit || "ks")}" class="item-unit"></td>
+                <td><input type="number" value="${escapeHtml(item.price || 0)}" step="0.01" min="0" class="item-price" onchange="calculateTotals()"></td>
+                <td><input type="number" value="${escapeHtml(item.discount || 0)}" min="0" max="100" class="item-discount" onchange="calculateTotals()"></td>
                 <td class="vat-column"><select class="item-vat" onchange="calculateTotals()">${getVatRateOptions(item.vat)}</select></td>
-                <td class="item-total" style="font-weight: bold;">${item.total || "0.00 €"}</td>
+                <td class="item-total" style="font-weight: bold;">${escapeHtml(item.total || "0.00 €")}</td>
                 <td><button class="btn btn-secondary" style="padding: 5px 10px; background: #dc3545; border: none;" onclick="this.closest('tr').remove(); calculateTotals()">X</button></td>
               `;
               document.getElementById("itemsBody").appendChild(tr);
@@ -291,7 +298,7 @@ function initEditor(idParam, draftParam, fromParam, defaultCompanyId, fromZpPara
 
     if (fromParam) {
       docType = "PP";
-      document.getElementById("pageTitle").innerHTML = `Nová faktúra (z CP)`;
+      document.getElementById("pageTitle").textContent = "Nová faktúra (z CP)";
       if (statusGroup) statusGroup.style.display = "none";
       loadSavedDocument(fromParam, true);
     } else if (draftParam) {
@@ -299,7 +306,7 @@ function initEditor(idParam, draftParam, fromParam, defaultCompanyId, fromZpPara
       if (typeParam === "ZP") docType = "ZP";
       else if (typeParam === "PP") docType = "PP";
       let title = docType === "ZP" ? "Zálohová faktúra" : docType === "PP" ? "Faktúra" : "Cenová ponuka";
-      document.getElementById("pageTitle").innerHTML = `Nová ${title} (koncept ${currentDraftNum})`;
+      document.getElementById("pageTitle").textContent = `Nová ${title} (koncept ${currentDraftNum})`;
       loadDraft(defaultCompanyId);
     } else {
             const urlDraft = new URLSearchParams(window.location.search).get("draft");
@@ -314,7 +321,7 @@ function initEditor(idParam, draftParam, fromParam, defaultCompanyId, fromZpPara
       if (typeParam === "ZP") docType = "ZP";
       else if (typeParam === "PP") docType = "PP";
       let title = docType === "ZP" ? "Zálohová faktúra" : docType === "PP" ? "Faktúra" : "Cenová ponuka";
-      document.getElementById("pageTitle").innerHTML = `Nová ${title}`;
+      document.getElementById("pageTitle").textContent = `Nová ${title}`;
       addRow(); addRow(); addRow();
       if (defaultCompanyId) {
           document.getElementById("companySelect").value = defaultCompanyId;

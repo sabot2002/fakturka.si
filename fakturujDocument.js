@@ -18,6 +18,44 @@ function getRemoteCollection(document) {
   }[type] || null;
 }
 
+async function checkRemoteDocument(document, apiConfig, request = (...args) => axios.get(...args)) {
+  const collection = getRemoteCollection(document);
+  if (!collection || !document.remoteId) {
+    return { status: collection ? "not_linked" : "unsupported" };
+  }
+
+  const documentUrl = `${apiConfig.url.replace(/\/$/, "")}/${collection}/${encodeURIComponent(document.remoteId)}`;
+  try {
+    await request(documentUrl, {
+      headers: { Authorization: `Bearer ${apiConfig.key}` },
+      timeout: 20000,
+    });
+    return { status: "exists" };
+  } catch (error) {
+    if (error.response?.status === 404) return { status: "missing" };
+    return {
+      status: "error",
+      error: error.response?.status
+        ? `HTTP ${error.response.status}`
+        : "Sieťová chyba alebo vypršal čas požiadavky",
+    };
+  }
+}
+
+async function checkRemoteDocuments(documents, apiConfig, request) {
+  const results = new Array(documents.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(4, documents.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (nextIndex < documents.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      results[index] = await checkRemoteDocument(documents[index], apiConfig, request);
+    }
+  }));
+  return results;
+}
+
 async function fetchRemoteUbl(document, apiConfig, request = (...args) => axios.get(...args)) {
   const collection = getRemoteCollection(document);
   if (!collection || !document.remoteId) {
@@ -50,4 +88,10 @@ async function fetchRemoteUbl(document, apiConfig, request = (...args) => axios.
   }
 }
 
-module.exports = { fetchRemoteUbl, getRemoteCollection, getRemoteDocumentType };
+module.exports = {
+  checkRemoteDocument,
+  checkRemoteDocuments,
+  fetchRemoteUbl,
+  getRemoteCollection,
+  getRemoteDocumentType,
+};

@@ -363,7 +363,13 @@ function loadSavedDocument(id, asInvoice = false) {
           if (isRemoteInvoiceIssued) lockReason = "(Synchronizovaná faktúra – obsah uzamknutý)";
           if (isPaid) lockReason = "(Zaplatené - Zamknuté)";
           else if (hasPaidChild) lockReason = "(Nadväzujúci doklad je zaplatený - Zamknuté)";
-          document.getElementById("pageTitle").innerHTML = `Editor: ${displayId} 🔒 <span style="color:#dc3545; font-size:14px;">${lockReason}</span>`;
+          const pageTitle = document.getElementById("pageTitle");
+          pageTitle.replaceChildren(document.createTextNode(`Editor: ${displayId} 🔒 `));
+          const lockBadge = document.createElement("span");
+          lockBadge.style.color = "#dc3545";
+          lockBadge.style.fontSize = "14px";
+          lockBadge.textContent = lockReason;
+          pageTitle.appendChild(lockBadge);
           document.querySelector('button[onclick="saveQuotation(false)"]').style.display = "none";
           document.getElementById("saveCopyBtn").style.display = "none";
           document.querySelectorAll(".card input, .card select, .card textarea, .card button")
@@ -710,14 +716,14 @@ function loadSavedDocument(id, asInvoice = false) {
           const isSelectDisabled = item.isGrouped || isDocLocked ? "disabled" : "";
           tr.innerHTML = `
                     <td><input type="checkbox" class="select-item" ${isGrouped || isDocLocked ? "disabled" : ""}></td>
-                    <td><input type="text" class="item-code" value="${item.code || ""}" readonly style="background-color: #f8f9fa; border: none; padding: 5px;"></td>
-                    <td><input type="text" class="item-desc" value="${item.description || ""}" oninput="handleItemSearch(this)" autocomplete="off" ${isReadOnly}></td>
-                    <td><input type="number" value="${item.quantity}" min="${docType === "DP" ? "0.01" : "1"}" step="${docType === "DP" ? "0.01" : "1"}" class="item-qty" onchange="calculateTotals()" ${isReadOnly}></td>
-                    <td><input type="text" value="${item.unit}" class="item-unit" ${isReadOnly}></td>
-                    <td><input type="number" value="${item.price}" step="0.01" min="0" class="item-price" onchange="calculateTotals()" ${isReadOnly}></td>
-                    <td><input type="number" value="${item.discount}" min="0" max="100" class="item-discount" onchange="calculateTotals()" ${isReadOnly}></td>
+                    <td><input type="text" class="item-code" value="${escapeHtml(item.code || "")}" readonly style="background-color: #f8f9fa; border: none; padding: 5px;"></td>
+                    <td><input type="text" class="item-desc" value="${escapeHtml(item.description || "")}" oninput="handleItemSearch(this)" autocomplete="off" ${isReadOnly}></td>
+                    <td><input type="number" value="${escapeHtml(item.quantity)}" min="${docType === "DP" ? "0.01" : "1"}" step="${docType === "DP" ? "0.01" : "1"}" class="item-qty" onchange="calculateTotals()" ${isReadOnly}></td>
+                    <td><input type="text" value="${escapeHtml(item.unit)}" class="item-unit" ${isReadOnly}></td>
+                    <td><input type="number" value="${escapeHtml(item.price)}" step="0.01" min="0" class="item-price" onchange="calculateTotals()" ${isReadOnly}></td>
+                    <td><input type="number" value="${escapeHtml(item.discount)}" min="0" max="100" class="item-discount" onchange="calculateTotals()" ${isReadOnly}></td>
                     <td class="vat-column"><select class="item-vat" onchange="calculateTotals()" ${isSelectDisabled}>${getVatRateOptions(item.vat)}</select></td>
-                    <td class="item-total" style="font-weight: bold;">${item.total}</td>
+                    <td class="item-total" style="font-weight: bold;">${escapeHtml(item.total)}</td>
                     <td class="item-actions">${item.isGrouped ? `<button class="btn btn-primary" type="button" title="Zobraziť skryté položky" onclick="toggleGroupedDetails(this)">+</button>` : ""}${isDocLocked ? "" : `<button class="btn btn-secondary" type="button" style="background: #dc3545; border: none;" onclick="this.closest('tr').remove(); calculateTotals()">X</button>`}${item.isGrouped && !isDocLocked ? `<button class="btn btn-primary" type="button" title="Rozbaliť na samostatné položky" onclick="ungroupRow(this)">↺</button>` : ""}</td>
                 `;
           document.getElementById("itemsBody").appendChild(tr);
@@ -799,12 +805,12 @@ function loadDraft(defaultCompanyId = "") {
         const isReadOnly = item.isGrouped ? "readonly" : "";
         tr.innerHTML = `
               <td><input type="checkbox" class="select-item" ${isGrouped}></td>
-              <td><input type="text" class="item-code" value="${item.code || ''}" readonly style="background-color: #f8f9fa; border: none; padding: 5px;"></td>
-              <td><input type="text" class="item-desc" value="${item.desc || ''}" oninput="handleItemSearch(this); saveDraft();" autocomplete="off" ${isReadOnly}></td>
-              <td><input type="number" value="${item.qty || 1}" min="1" class="item-qty" onchange="calculateTotals(); saveDraft();" ${isReadOnly}></td>
-              <td><input type="text" value="${item.unit || 'ks'}" class="item-unit" onchange="saveDraft();" ${isReadOnly}></td>
-              <td><input type="number" value="${item.price || 0}" step="0.01" min="0" class="item-price" onchange="calculateTotals(); saveDraft();" ${isReadOnly}></td>
-              <td><input type="number" value="${item.discount || 0}" min="0" max="100" class="item-discount" onchange="calculateTotals(); saveDraft();" ${isReadOnly}></td>
+              <td><input type="text" class="item-code" value="${escapeHtml(item.code || "")}" readonly style="background-color: #f8f9fa; border: none; padding: 5px;"></td>
+              <td><input type="text" class="item-desc" value="${escapeHtml(item.desc || '')}" oninput="handleItemSearch(this); saveDraft();" autocomplete="off" ${isReadOnly}></td>
+              <td><input type="number" value="${escapeHtml(item.qty || 1)}" min="1" class="item-qty" onchange="calculateTotals(); saveDraft();" ${isReadOnly}></td>
+              <td><input type="text" value="${escapeHtml(item.unit || 'ks')}" class="item-unit" onchange="saveDraft();" ${isReadOnly}></td>
+              <td><input type="number" value="${escapeHtml(item.price || 0)}" step="0.01" min="0" class="item-price" onchange="calculateTotals(); saveDraft();" ${isReadOnly}></td>
+              <td><input type="number" value="${escapeHtml(item.discount || 0)}" min="0" max="100" class="item-discount" onchange="calculateTotals(); saveDraft();" ${isReadOnly}></td>
               <td class="vat-column"><select class="item-vat" onchange="calculateTotals(); saveDraft();" ${isGrouped}>${getVatRateOptions(item.vat)}</select></td>
               <td class="item-total" style="font-weight: bold;">0.00 €</td>
               <td class="item-actions">${item.isGrouped ? `<button class="btn btn-primary" type="button" title="Zobraziť skryté položky" onclick="toggleGroupedDetails(this)">+</button>` : ""}<button class="btn btn-secondary" type="button" style="background: #dc3545; border: none;" onclick="this.closest('tr').remove(); calculateTotals(); saveDraft();">X</button>${item.isGrouped ? `<button class="btn btn-primary" type="button" title="Rozbaliť na samostatné položky" onclick="ungroupRow(this); saveDraft();">↺</button>` : ""}</td>

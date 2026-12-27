@@ -1,4 +1,6 @@
 const path = require("path");
+const os = require("node:os");
+const crypto = require("node:crypto");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
 process.env.PUPPETEER_CACHE_DIR = path.join(__dirname, ".cache", "puppeteer");
 const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || "tajny_kluc_pre_sifrovanie_hesiel_123";
@@ -41,7 +43,12 @@ const { createDocumentArchive } = require("./documentArchive");
 const { canAdminUnlockDocument } = require("./public/documentAdminActions");
 const { hasLinkedChildDocument } = require("./documentRelations");
 const { validateCreditNote } = require("./creditNote");
-const { fetchRemoteUbl, getRemoteCollection, getRemoteDocumentType } = require("./fakturujDocument");
+const {
+  checkRemoteDocuments,
+  fetchRemoteUbl,
+  getRemoteCollection,
+  getRemoteDocumentType,
+} = require("./fakturujDocument");
 const {
   buildAdvancePaymentRequest,
   parseAdvancePaymentResponse,
@@ -84,10 +91,29 @@ const {
   getNextSequenceValue,
 } = require("./documentNumbering");
 const appDataStore = require("./appDataStore");
+const backupService = require("./backupService");
+const backupSetService = require("./backupSetService");
+const { getBackupFormat } = require("./backupFormat");
+const {
+  createBackupCloudStorage,
+  groupBackupFiles,
+} = require("./backupCloudStorage");
+const { getPool } = require("./db");
 const app = express();
 const PORT = process.env.PORT || 8080;
+const backupFormat = getBackupFormat();
 const puppeteer = require("puppeteer");
 const upload = multer({ storage: multer.memoryStorage() });
+const backupUpload = multer({
+  dest: os.tmpdir(),
+  limits: { fileSize: 2 * 1024 * 1024 * 1024, files: 1 },
+});
+let backupRestoreInProgress = false;
+let backupVerificationInProgress = false;
+const pendingBackupDownloads = new Map();
+const pendingBackupSets = new Map();
+const pendingBackupSetDownloads = new Map();
+const pendingBackupUploads = new Map();
 
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
@@ -115,6 +141,10 @@ const expenseArchive = createExpenseArchive({
 const settingsPath = path.join(dataDir, "settings.json");
 fs.mkdirSync(dataDir, { recursive: true });
 console.info(`Používam dátový adresár: ${dataDir}`);
+const backupCloudStorage = createBackupCloudStorage({
+  dataDirectory: dataDir,
+  encryptionKey: process.env.BACKUP_ENCRYPTION_KEY,
+});
 
 async function archiveRemoteDocumentArtifacts(document, apiConfig = getConfiguredApiConfig(document.companyId)) {
   if (!apiConfig || !document.remoteId) return { stored: [], pending: [], errors: [] };
@@ -910,6 +940,15 @@ app.use("/api", (req, res, next) => {
   else res.status(401).json({ error: "Neautorizovaný prístup" });
 });
 
+app.use("/api", (req, res, next) => {
+  if (backupRestoreInProgress) {
+    return res.status(503).json({
+      error: "Prebieha obnova zálohy. Skúste to znova o chvíľu.",
+    });
+  }
+  next();
+});
+
 app.use("/api", async (req, res, next) => {
   try {
     const administrator = isAdminRequest(req);
@@ -1006,6 +1045,887 @@ app.use("/api", async (req, res, next) => {
 });
 
 // --- NASTAVENIA A SYSTÉM ---
+function requireBackupAdministrator(req, res) {
+  if (isAdminRequest(req)) return true;
+  res.status(403).json({ error: "Zálohy a obnovu môže používať iba odomknutý Administrátor." });
+  return false;
+}
+
+function temporaryBackupPath(extension = ".fktbackup") {
+  return path.join(os.tmpdir(), `fakturka-backup-${crypto.randomUUID()}${extension}`);
+}
+
+function backupOAuthRedirectUri(req) {
+  if (process.env.BACKUP_OAUTH_REDIRECT_URI) {
+    return process.env.BACKUP_OAUTH_REDIRECT_URI.trim();
+  }
+  const host = req.get("host");
+  const protocol = String(req.get("x-forwarded-proto") || req.protocol).split(",")[0].trim();
+  if (!host || !["http", "https"].includes(protocol)) {
+    throw new Error("Nepodarilo sa určiť verejnú OAuth návratovú adresu.");
+  }
+  return `${protocol}://${host}/api/backups/cloud/callback`;
+}
+
+function cleanTemporaryFile(filePath) {
+  if (!filePath) return;
+  fs.rm(filePath, { force: true }, (error) => {
+    if (error) console.error(`Dočasný súbor ${filePath} sa nepodarilo odstrániť: ${error.message}`);
+  });
+}
+
+function createTemporaryBackupDownload(filePath, fileName) {
+  const token = crypto.randomBytes(32).toString("hex");
+  const expiresAt = Date.now() + 30 * 60 * 1000;
+  const timer = setTimeout(() => {
+    pendingBackupDownloads.delete(token);
+    cleanTemporaryFile(filePath);
+  }, 30 * 60 * 1000);
+  timer.unref();
+  pendingBackupDownloads.set(token, { filePath, fileName, expiresAt, timer });
+  return { token, fileName };
+}
+
+function removePendingBackupSet(backupId) {
+  const backupSet = pendingBackupSets.get(backupId);
+  if (!backupSet) return;
+  clearTimeout(backupSet.timer);
+  pendingBackupSets.delete(backupId);
+  for (const [token, download] of pendingBackupSetDownloads) {
+    if (download.backupId === backupId) pendingBackupSetDownloads.delete(token);
+  }
+  fs.rm(backupSet.directory, { recursive: true, force: true }, (error) => {
+    if (error) console.error(`Dočasnú zálohovaciu sadu sa nepodarilo odstrániť: ${error.message}`);
+  });
+}
+
+function registerBackupSetDownloads(backupSet) {
+  backupSet.timer = setTimeout(() => removePendingBackupSet(backupSet.backupId), 2 * 60 * 60 * 1000);
+  backupSet.timer.unref();
+  pendingBackupSets.set(backupSet.backupId, backupSet);
+  return backupSet.artifacts.map((artifact) => {
+    const token = crypto.randomBytes(32).toString("hex");
+    pendingBackupSetDownloads.set(token, {
+      backupId: backupSet.backupId,
+      component: artifact.component,
+      index: artifact.index || null,
+    });
+    return {
+      component: artifact.component,
+      index: artifact.index || null,
+      fileName: artifact.fileName,
+      size: Number.isFinite(artifact.size) ? artifact.size : null,
+      downloadUrl: `/api/backups/download/${token}`,
+    };
+  });
+}
+
+function registerBackupUpload(file) {
+  const token = crypto.randomBytes(32).toString("hex");
+  const timer = setTimeout(() => {
+    const pending = pendingBackupUploads.get(token);
+    pendingBackupUploads.delete(token);
+    if (pending) cleanTemporaryFile(pending.filePath);
+  }, 6 * 60 * 60 * 1000);
+  timer.unref();
+  pendingBackupUploads.set(token, {
+    filePath: file.path,
+    fileName: path.basename(file.originalname || ""),
+    timer,
+  });
+  return token;
+}
+
+function removeBackupUpload(token) {
+  const pending = pendingBackupUploads.get(token);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pendingBackupUploads.delete(token);
+  cleanTemporaryFile(pending.filePath);
+}
+
+function summarizeVerifiedBackup({ manifest, database }) {
+  return {
+    createdAt: manifest.createdAt,
+    scope: manifest.scope,
+    companyId: manifest.companyId || null,
+    companyName: manifest.companyName || null,
+    databaseTableCount: Object.keys(database).length,
+    databaseRowCount: Object.values(database)
+      .reduce((total, table) => total + table.rows.length, 0),
+    dataFileCount: manifest.dataFiles.length,
+    dataSize: manifest.dataSize,
+  };
+}
+
+function receiveBackupUpload(req, res, next) {
+  backupUpload.single("backup")(req, res, (error) => {
+    if (!error) return next();
+    const status = error instanceof multer.MulterError
+      ? error.code === "LIMIT_FILE_SIZE" ? 413 : 400
+      : 500;
+    res.status(status).json({
+      error: status === 413
+        ? "Súbor zálohy prekračuje limit 2 GB."
+        : error.message,
+    });
+  });
+}
+
+app.get("/api/backups/companies", async (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  try {
+    const companies = await appDataStore.getCompanies();
+    res.json(companies.map(({ id, name }) => ({ id: String(id), name: String(name || id) })));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get("/api/backups/config", (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  res.json({ format: backupFormat });
+});
+
+app.post("/api/backups/fakturuj/check", async (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  const companyId = String(req.body?.companyId || "").trim();
+  if (!companyId) {
+    return res.status(400).json({ error: "Vyberte firmu, ktorej doklady chcete skontrolovať." });
+  }
+  try {
+    const company = await appDataStore.getCompany(companyId);
+    if (!company) return res.status(404).json({ error: "Vybraná firma neexistuje." });
+    const apiConfig = getApiConfig(companyId);
+    if (!apiConfig) {
+      return res.status(409).json({
+        error: "Pre túto firmu nie je nastavené alebo povolené API Fakturuj.si.",
+      });
+    }
+    const documents = (await documentStore.listRemoteDocuments())
+      .filter((document) => String(document.companyId) === companyId);
+    const checks = await checkRemoteDocuments(documents, apiConfig);
+    const counts = {
+      exists: 0,
+      missing: 0,
+      error: 0,
+      unsupported: 0,
+      not_linked: 0,
+    };
+    const results = documents.map((document, index) => {
+      const check = checks[index];
+      counts[check.status] += 1;
+      return {
+        number: document.number,
+        type: document.docType,
+        remoteNumber: document.remoteNumber,
+        remoteId: document.remoteId,
+        issueDate: document.issueDate,
+        status: check.status,
+        detail: check.error || null,
+      };
+    });
+    res.json({
+      success: true,
+      companyName: company.name || companyId,
+      results,
+      counts,
+    });
+  } catch (error) {
+    console.error(`Kontrola dokladov firmy ${companyId} vo Fakturuj.si zlyhala: ${error.message}`);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post("/api/backups/create", async (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  if (backupFormat !== "fktbackup") {
+    return res.status(409).json({ error: "Aktívny formát záloh je ZIP." });
+  }
+  if (!["FULL", "COMPANY"].includes(req.body?.scope)) {
+    return res.status(400).json({ error: "Vyberte platný rozsah zálohy." });
+  }
+  const scope = req.body.scope;
+  const companyId = scope === "COMPANY" ? String(req.body?.companyId || "").trim() : null;
+  let companyName = companyId;
+  let outputPath;
+  try {
+    if (scope === "COMPANY" && !companyId) {
+      return res.status(400).json({ error: "Pre firemnú zálohu vyberte firmu." });
+    }
+    if (scope === "COMPANY") {
+      const company = await appDataStore.getCompany(companyId);
+      if (!company) return res.status(404).json({ error: "Vybraná firma neexistuje." });
+      companyName = company.name || companyId;
+    }
+
+    outputPath = temporaryBackupPath();
+    const { manifest } = await backupService.createBackupArchive({
+      pool: getPool(),
+      dataDirectory: dataDir,
+      outputPath,
+      encryptionKey: process.env.BACKUP_ENCRYPTION_KEY,
+      scope,
+      companyId,
+      companyName,
+      includeCredentials: req.body?.includeCredentials === true,
+    });
+    const datePart = new Date(manifest.createdAt)
+      .toISOString()
+      .slice(0, 19)
+      .replace("T", "_")
+      .replace(/:/g, "-");
+    const suffix = scope === "COMPANY"
+      ? `firma-${companyId.replace(/[^A-Za-z0-9._-]/g, "_")}`
+      : "kompletna";
+    const download = createTemporaryBackupDownload(
+      outputPath,
+      `fakturka-zaloha-${suffix}-${datePart}Z.fktbackup`,
+    );
+    outputPath = null;
+    res.json({
+      success: true,
+      fileName: download.fileName,
+      downloadUrl: `/api/backups/download/${download.token}`,
+      createdAt: manifest.createdAt,
+    });
+  } catch (error) {
+    cleanTemporaryFile(outputPath);
+    console.error(`Vytvorenie zálohy zlyhalo: ${error.message}`);
+    if (!res.headersSent) res.status(500).json({ error: error.message });
+  }
+});
+
+app.post("/api/backups/create-set", async (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  if (backupFormat !== "zip") {
+    return res.status(409).json({ error: "Aktívny formát záloh je FKTBACKUP." });
+  }
+  if (!["FULL", "COMPANY"].includes(req.body?.scope)) {
+    return res.status(400).json({ error: "Vyberte platný rozsah zálohy." });
+  }
+  const scope = req.body.scope;
+  const companyId = scope === "COMPANY" ? String(req.body?.companyId || "").trim() : null;
+  try {
+    if (scope === "COMPANY" && !companyId) {
+      return res.status(400).json({ error: "Pre firemnú zálohu vyberte firmu." });
+    }
+    const company = scope === "COMPANY"
+      ? await appDataStore.getCompany(companyId)
+      : null;
+    if (scope === "COMPANY" && !company) {
+      return res.status(404).json({ error: "Vybraná firma neexistuje." });
+    }
+    const backupSet = await backupSetService.createBackupSet({
+      pool: getPool(),
+      dataDirectory: dataDir,
+      scope,
+      companyId,
+      companyName: company?.name || companyId,
+      includeCredentials: req.body?.includeCredentials === true,
+    });
+    const artifacts = registerBackupSetDownloads(backupSet);
+    res.json({
+      success: true,
+      backupId: backupSet.backupId,
+      createdAt: backupSet.createdAt,
+      scope: backupSet.scope,
+      dataSize: backupSet.manifest.dataSize,
+      artifacts,
+    });
+  } catch (error) {
+    console.error(`Vytvorenie zálohovacej sady zlyhalo: ${error.message}`);
+    if (!res.headersSent) res.status(500).json({ error: error.message });
+  }
+});
+
+app.get("/api/backups/download/:token", async (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  const token = String(req.params.token || "");
+  if (!/^[a-f0-9]{64}$/.test(token)) {
+    return res.status(404).json({ error: "Záloha sa nenašla alebo jej odkaz vypršal." });
+  }
+  const setDownload = pendingBackupSetDownloads.get(token);
+  if (setDownload) {
+    const backupSet = pendingBackupSets.get(setDownload.backupId);
+    if (!backupSet) {
+      pendingBackupSetDownloads.delete(token);
+      return res.status(404).json({ error: "Zálohovacia sada vypršala. Vytvorte ju znova." });
+    }
+    let filePath;
+    let cleanAfterDownload = false;
+    try {
+      if (setDownload.component === "database") {
+        filePath = backupSet.artifacts.find(({ component }) => component === "database")?.path;
+      } else {
+        filePath = temporaryBackupPath(".zip");
+        await backupSetService.createBackupDataPart(
+          backupSet,
+          setDownload.index,
+          filePath,
+        );
+        cleanAfterDownload = true;
+      }
+      const artifact = backupSet.artifacts.find((item) => (
+        item.component === setDownload.component && item.index === setDownload.index
+      )) || backupSet.artifacts.find(({ component }) => component === "database");
+      if (!filePath || !artifact) throw new Error("Súbor zálohy sa nenašiel.");
+      res.setHeader("Cache-Control", "no-store");
+      res.download(filePath, artifact.fileName, (error) => {
+        if (cleanAfterDownload) cleanTemporaryFile(filePath);
+        if (error) console.error(`Stiahnutie časti zálohy zlyhalo: ${error.message}`);
+      });
+    } catch (error) {
+      if (cleanAfterDownload) cleanTemporaryFile(filePath);
+      console.error(`Príprava časti zálohy zlyhala: ${error.message}`);
+      if (!res.headersSent) res.status(500).json({ error: error.message });
+    }
+    return;
+  }
+  const pending = pendingBackupDownloads.get(token);
+  if (!pending || pending.expiresAt <= Date.now()) {
+    if (pending) {
+      clearTimeout(pending.timer);
+      pendingBackupDownloads.delete(token);
+      cleanTemporaryFile(pending.filePath);
+    }
+    return res.status(404).json({ error: "Záloha sa nenašla alebo jej odkaz vypršal." });
+  }
+  pendingBackupDownloads.delete(token);
+  clearTimeout(pending.timer);
+  res.setHeader("Cache-Control", "no-store");
+  res.download(pending.filePath, pending.fileName, (error) => {
+    cleanTemporaryFile(pending.filePath);
+    if (error) console.error(`Stiahnutie zálohy zlyhalo: ${error.message}`);
+  });
+});
+
+app.post("/api/backups/restore", (req, res, next) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  next();
+}, receiveBackupUpload, async (req, res) => {
+  if (backupRestoreInProgress || backupVerificationInProgress) {
+    cleanTemporaryFile(req.file?.path);
+    return res.status(409).json({ error: "Prebieha obnova alebo overovanie zálohy." });
+  }
+  if (!req.file) return res.status(400).json({ error: "Vyberte súbor zálohy." });
+
+  if (!["FULL", "COMPANY"].includes(req.body?.scope)) {
+    cleanTemporaryFile(req.file.path);
+    return res.status(400).json({ error: "Vyberte platný rozsah obnovy." });
+  }
+  const scope = req.body?.scope === "COMPANY" ? "COMPANY" : "FULL";
+  const companyId = req.body?.companyId ? String(req.body.companyId).trim() : null;
+  const confirmation = String(req.body?.confirmation || "");
+  if (confirmation !== (scope === "COMPANY" ? "OBNOVIŤ FIRMU" : "OBNOVIŤ CELÚ ZÁLOHU")) {
+    cleanTemporaryFile(req.file.path);
+    return res.status(400).json({ error: "Potvrdzovací text nesúhlasí. Obnova nebola vykonaná." });
+  }
+
+  backupRestoreInProgress = true;
+  try {
+    const result = await backupService.restoreBackupArchive({
+      pool: getPool(),
+      dataDirectory: dataDir,
+      archivePath: req.file.path,
+      encryptionKey: process.env.BACKUP_ENCRYPTION_KEY,
+      scope,
+      companyId,
+    });
+    runtimeSettings = await appDataStore.getSettings(defaultSettings);
+    res.json({
+      success: true,
+      message: result.scope === "FULL"
+        ? "Úplná obnova databázy a súborov bola dokončená."
+        : `Obnova údajov firmy ${result.companyId} bola dokončená.`,
+      scope: result.scope,
+      companyId: result.companyId || null,
+    });
+  } catch (error) {
+    console.error(`Obnova zálohy zlyhala: ${error.message}`);
+    res.status(400).json({ error: error.message });
+  } finally {
+    backupRestoreInProgress = false;
+    cleanTemporaryFile(req.file.path);
+  }
+});
+
+app.post("/api/backups/restore-part", (req, res, next) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  next();
+}, receiveBackupUpload, (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "Vyberte súbor zálohy." });
+  const fileName = path.basename(req.file.originalname || "");
+  if (!/\.(zip|fktdb|fktpart|fktbackup)$/i.test(fileName)) {
+    cleanTemporaryFile(req.file.path);
+    return res.status(400).json({ error: "Nepodporovaný typ súboru zálohy." });
+  }
+  res.json({
+    success: true,
+    token: registerBackupUpload({ ...req.file, originalname: fileName }),
+    fileName,
+    size: req.file.size,
+  });
+});
+
+app.delete("/api/backups/restore-part/:token", (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  const token = String(req.params.token || "");
+  removeBackupUpload(token);
+  res.json({ success: true });
+});
+
+app.post("/api/backups/verify-set", async (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  if (backupRestoreInProgress || backupVerificationInProgress) {
+    return res.status(409).json({ error: "Prebieha obnova alebo overovanie zálohy." });
+  }
+  const tokens = Array.isArray(req.body?.uploadTokens)
+    ? [...new Set(req.body.uploadTokens.map(String))]
+    : [];
+  if (tokens.length === 0 || tokens.length > 121) {
+    return res.status(400).json({ error: "Vyberte súbor zálohy alebo celú zálohovaciu sadu." });
+  }
+  const uploads = tokens.map((token) => pendingBackupUploads.get(token));
+  if (uploads.some((upload) => !upload)) {
+    return res.status(400).json({ error: "Niektorý nahratý súbor vypršal. Vyberte súbory znova." });
+  }
+
+  backupVerificationInProgress = true;
+  try {
+    const databaseUploads = uploads.filter(({ fileName }) => (
+      /\.fktdb$/i.test(fileName) || /-parts-\d{4}-database\.zip$/i.test(fileName)
+    ));
+    const legacyUploads = uploads.filter(({ fileName }) => /\.fktbackup$/i.test(fileName));
+    const dataUploads = uploads.filter(({ fileName }) => (
+      /\.fktpart$/i.test(fileName) || /-data-\d{4}-of-\d{4}\.zip$/i.test(fileName)
+    ));
+    let verified;
+    if (legacyUploads.length === 1 && uploads.length === 1) {
+      verified = await backupService.verifyBackupArchive({
+        archivePath: legacyUploads[0].filePath,
+        encryptionKey: process.env.BACKUP_ENCRYPTION_KEY,
+      });
+    } else {
+      if (databaseUploads.length !== 1 || legacyUploads.length > 0
+        || databaseUploads.length + dataUploads.length !== uploads.length) {
+        throw new Error("Vyberte jeden databázový súbor a všetky dátové časti z rovnakej sady.");
+      }
+      verified = await backupSetService.verifyBackupSet({
+        dataDirectory: dataDir,
+        databaseArchivePath: databaseUploads[0].filePath,
+        dataPartPaths: dataUploads.map(({ filePath }) => filePath),
+        encryptionKey: process.env.BACKUP_ENCRYPTION_KEY,
+      });
+    }
+    res.json({
+      success: true,
+      message: "Kontrola integrity a úplnosti zálohy prešla úspešne. Databáza ani súbory aplikácie sa nezmenili.",
+      ...summarizeVerifiedBackup(verified),
+    });
+  } catch (error) {
+    console.error(`Overenie zálohy zlyhalo: ${error.message}`);
+    res.status(400).json({ error: error.message });
+  } finally {
+    backupVerificationInProgress = false;
+    tokens.forEach(removeBackupUpload);
+  }
+});
+
+app.post("/api/backups/restore-set", async (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  if (backupRestoreInProgress || backupVerificationInProgress) {
+    return res.status(409).json({ error: "Prebieha obnova alebo overovanie zálohy." });
+  }
+  const tokens = Array.isArray(req.body?.uploadTokens)
+    ? [...new Set(req.body.uploadTokens.map(String))]
+    : [];
+  if (tokens.length === 0 || tokens.length > 121) {
+    return res.status(400).json({ error: "Vyberte súbor FKTBACKUP alebo databázu a všetky dátové časti." });
+  }
+  const uploads = tokens.map((token) => pendingBackupUploads.get(token));
+  if (uploads.some((upload) => !upload)) {
+    return res.status(400).json({ error: "Niektorý nahratý súbor vypršal. Vyberte súbory znova." });
+  }
+  const scope = req.body?.scope;
+  if (!["FULL", "COMPANY"].includes(scope)) {
+    return res.status(400).json({ error: "Vyberte platný rozsah obnovy." });
+  }
+  const companyId = req.body?.companyId ? String(req.body.companyId).trim() : null;
+  const confirmation = String(req.body?.confirmation || "");
+  if (confirmation !== (scope === "COMPANY" ? "OBNOVIŤ FIRMU" : "OBNOVIŤ CELÚ ZÁLOHU")) {
+    return res.status(400).json({ error: "Potvrdzovací text nesúhlasí. Obnova nebola vykonaná." });
+  }
+  backupRestoreInProgress = true;
+  try {
+    const databaseUploads = uploads.filter(({ fileName }) => (
+      /\.fktdb$/i.test(fileName) || /-parts-\d{4}-database\.zip$/i.test(fileName)
+    ));
+    const legacyUploads = uploads.filter(({ fileName }) => /\.fktbackup$/i.test(fileName));
+    const dataUploads = uploads.filter(({ fileName }) => (
+      /\.fktpart$/i.test(fileName) || /-data-\d{4}-of-\d{4}\.zip$/i.test(fileName)
+    ));
+    let result;
+    if (legacyUploads.length === 1 && uploads.length === 1) {
+      result = await backupService.restoreBackupArchive({
+        pool: getPool(),
+        dataDirectory: dataDir,
+        archivePath: legacyUploads[0].filePath,
+        encryptionKey: process.env.BACKUP_ENCRYPTION_KEY,
+        scope,
+        companyId,
+      });
+    } else {
+      if (databaseUploads.length !== 1 || legacyUploads.length > 0
+        || databaseUploads.length + dataUploads.length !== uploads.length) {
+        throw new Error("Zálohovacia sada neobsahuje databázový ZIP súbor.");
+      }
+      result = await backupSetService.restoreBackupSet({
+        pool: getPool(),
+        dataDirectory: dataDir,
+        databaseArchivePath: databaseUploads[0].filePath,
+        dataPartPaths: dataUploads.map(({ filePath }) => filePath),
+        encryptionKey: process.env.BACKUP_ENCRYPTION_KEY,
+        scope,
+        companyId,
+      });
+    }
+    runtimeSettings = await appDataStore.getSettings(defaultSettings);
+    res.json({
+      success: true,
+      message: result.scope === "FULL"
+        ? "Databáza a súbory zálohy boli obnovené."
+        : `Obnova údajov firmy ${result.companyId} bola dokončená.`,
+      scope: result.scope,
+      companyId: result.companyId || null,
+    });
+  } catch (error) {
+    console.error(`Obnova zálohovacej sady zlyhala: ${error.message}`);
+    res.status(400).json({ error: error.message });
+  } finally {
+    backupRestoreInProgress = false;
+    tokens.forEach(removeBackupUpload);
+  }
+});
+
+app.get("/api/backups/cloud", (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  try {
+    res.json({
+      providers: backupCloudStorage.getStatus(),
+      redirectUri: backupOAuthRedirectUri(req),
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post("/api/backups/cloud/:provider/upload-set", async (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  if (backupFormat !== "zip") {
+    return res.status(409).json({ error: "Aktívny formát záloh je FKTBACKUP." });
+  }
+  if (!["google", "onedrive"].includes(String(req.params.provider))) {
+    return res.status(400).json({ error: "Neznáme cloudové úložisko." });
+  }
+  if (!["FULL", "COMPANY"].includes(req.body?.scope)) {
+    return res.status(400).json({ error: "Vyberte platný rozsah zálohy." });
+  }
+  const provider = String(req.params.provider);
+  const scope = req.body.scope;
+  const companyId = scope === "COMPANY" ? String(req.body?.companyId || "").trim() : null;
+  let backupSet;
+  try {
+    if (scope === "COMPANY" && !companyId) {
+      return res.status(400).json({ error: "Pre firemnú zálohu vyberte firmu." });
+    }
+    const company = scope === "COMPANY"
+      ? await appDataStore.getCompany(companyId)
+      : null;
+    if (scope === "COMPANY" && !company) {
+      return res.status(404).json({ error: "Vybraná firma neexistuje." });
+    }
+    backupSet = await backupSetService.createBackupSet({
+      pool: getPool(),
+      dataDirectory: dataDir,
+      scope,
+      companyId,
+      companyName: company?.name || companyId,
+      includeCredentials: req.body?.includeCredentials === true,
+    });
+    const uploadedFiles = [];
+    const databaseArtifact = backupSet.artifacts[0];
+    uploadedFiles.push(await backupCloudStorage.upload(
+      provider,
+      databaseArtifact.path,
+      databaseArtifact.fileName,
+    ));
+    for (const part of backupSet.dataParts) {
+      const outputPath = temporaryBackupPath(".zip");
+      try {
+        const artifact = await backupSetService.createBackupDataPart(
+          backupSet,
+          part.index,
+          outputPath,
+        );
+        uploadedFiles.push(await backupCloudStorage.upload(
+          provider,
+          artifact.path,
+          artifact.fileName,
+        ));
+      } finally {
+        cleanTemporaryFile(outputPath);
+      }
+    }
+    res.json({
+      success: true,
+      message: `Databázová záloha a súbory DATA (${backupSet.dataParts.length} častí) boli nahraté do ${provider === "google" ? "Google Drive" : "OneDrive"}.`,
+      backupId: backupSet.backupId,
+      createdAt: backupSet.createdAt,
+      files: uploadedFiles,
+    });
+  } catch (error) {
+    console.error(`Nahratie zálohovacej sady do ${provider} zlyhalo: ${error.message}`);
+    if (!res.headersSent) res.status(400).json({ error: error.message });
+  } finally {
+    if (backupSet) {
+      fs.rm(backupSet.directory, { recursive: true, force: true }, (error) => {
+        if (error) console.error(`Dočasnú zálohovaciu sadu sa nepodarilo odstrániť: ${error.message}`);
+      });
+    }
+  }
+});
+
+app.put("/api/backups/cloud/:provider", (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  try {
+    const provider = String(req.params.provider);
+    backupCloudStorage.saveProvider(provider, req.body || {});
+    res.json({ success: true, message: "Nastavenie cloudového úložiska bolo uložené." });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post("/api/backups/cloud/:provider/authorize", (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  try {
+    const provider = String(req.params.provider);
+    const state = crypto.randomBytes(32).toString("hex");
+    const redirectUri = backupOAuthRedirectUri(req);
+    req.session.backupOAuth = {
+      provider,
+      state,
+      redirectUri,
+      expiresAt: Date.now() + 15 * 60 * 1000,
+    };
+    const authorizationUrl = backupCloudStorage.getAuthorizationUrl(
+      provider,
+      redirectUri,
+      state,
+    );
+    req.session.save((error) => {
+      if (error) return res.status(500).json({ error: "OAuth reláciu sa nepodarilo uložiť." });
+      res.json({ authorizationUrl });
+    });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.get("/api/backups/cloud/callback", async (req, res) => {
+  const pending = req.session.backupOAuth;
+  delete req.session.backupOAuth;
+  const redirectTo = (provider, result, message = "") => {
+    const query = new URLSearchParams({ cloud: result, provider });
+    if (message) query.set("message", String(message).slice(0, 180));
+    res.redirect(`/backup.html?${query}`);
+  };
+  if (!req.session.loggedIn || !pending
+    || pending.expiresAt < Date.now()
+    || !req.query.state
+    || String(req.query.state) !== pending.state) {
+    return redirectTo(pending?.provider || "", "error", "OAuth relácia vypršala alebo nie je platná.");
+  }
+  if (req.query.error) {
+    return redirectTo(pending.provider, "error", req.query.error_description || req.query.error);
+  }
+  if (typeof req.query.code !== "string") {
+    return redirectTo(pending.provider, "error", "OAuth odpoveď neobsahuje autorizačný kód.");
+  }
+  try {
+    await backupCloudStorage.exchangeAuthorizationCode(pending.provider, {
+      code: req.query.code,
+      redirectUri: pending.redirectUri,
+    });
+    redirectTo(pending.provider, "connected");
+  } catch (error) {
+    console.error(`OAuth pripojenie ${pending.provider} zlyhalo: ${error.message}`);
+    redirectTo(pending.provider, "error", error.message);
+  }
+});
+
+app.post("/api/backups/cloud/:provider/upload", async (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  if (backupFormat !== "fktbackup") {
+    return res.status(409).json({ error: "Aktívny formát záloh je ZIP." });
+  }
+  if (!["FULL", "COMPANY"].includes(req.body?.scope)) {
+    return res.status(400).json({ error: "Vyberte platný rozsah zálohy." });
+  }
+  const provider = String(req.params.provider);
+  const scope = req.body.scope;
+  const companyId = scope === "COMPANY" ? String(req.body?.companyId || "").trim() : null;
+  const outputPath = temporaryBackupPath();
+  try {
+    if (scope === "COMPANY" && !companyId) {
+      return res.status(400).json({ error: "Pre firemnú zálohu vyberte firmu." });
+    }
+    const company = scope === "COMPANY"
+      ? await appDataStore.getCompany(companyId)
+      : null;
+    if (scope === "COMPANY" && !company) {
+      return res.status(404).json({ error: "Vybraná firma neexistuje." });
+    }
+    const { manifest } = await backupService.createBackupArchive({
+      pool: getPool(),
+      dataDirectory: dataDir,
+      outputPath,
+      encryptionKey: process.env.BACKUP_ENCRYPTION_KEY,
+      scope,
+      companyId,
+      companyName: company?.name || companyId,
+      includeCredentials: req.body?.includeCredentials === true,
+    });
+    const datePart = new Date(manifest.createdAt)
+      .toISOString()
+      .slice(0, 19)
+      .replace("T", "_")
+      .replace(/:/g, "-");
+    const nameScope = scope === "COMPANY"
+      ? `firma-${companyId.replace(/[^A-Za-z0-9._-]/g, "_")}`
+      : "kompletna";
+    const fileName = `fakturka-zaloha-${nameScope}-${datePart}Z.fktbackup`;
+    const file = await backupCloudStorage.upload(provider, outputPath, fileName);
+    res.json({
+      success: true,
+      message: `${file.name} bola nahratá do ${provider === "google" ? "Google Drive" : "OneDrive"}.`,
+      file,
+      createdAt: manifest.createdAt,
+    });
+  } catch (error) {
+    console.error(`Nahratie zálohy do ${provider} zlyhalo: ${error.message}`);
+    res.status(400).json({ error: error.message });
+  } finally {
+    cleanTemporaryFile(outputPath);
+  }
+});
+
+app.get("/api/backups/cloud/:provider/files", async (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  try {
+    const files = await backupCloudStorage.listFiles(String(req.params.provider));
+    res.json({ files: groupBackupFiles(files) });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post("/api/backups/cloud/:provider/restore", async (req, res) => {
+  if (!requireBackupAdministrator(req, res)) return;
+  if (backupRestoreInProgress || backupVerificationInProgress) {
+    return res.status(409).json({ error: "Prebieha obnova alebo overovanie zálohy." });
+  }
+  if (!["FULL", "COMPANY"].includes(req.body?.scope)) {
+    return res.status(400).json({ error: "Vyberte platný rozsah obnovy." });
+  }
+  const scope = req.body?.scope === "COMPANY" ? "COMPANY" : "FULL";
+  const companyId = req.body?.companyId ? String(req.body.companyId).trim() : null;
+  const confirmation = String(req.body?.confirmation || "");
+  if (confirmation !== (scope === "COMPANY" ? "OBNOVIŤ FIRMU" : "OBNOVIŤ CELÚ ZÁLOHU")) {
+    return res.status(400).json({ error: "Potvrdzovací text nesúhlasí. Obnova nebola vykonaná." });
+  }
+  const backupId = String(req.body?.backupId || "");
+  const legacyFileId = String(req.body?.fileId || "");
+  if (!backupId && !legacyFileId) {
+    return res.status(400).json({ error: "Vyberte cloudovú zálohovaciu sadu." });
+  }
+  const restoreDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "fakturka-cloud-restore-"));
+  backupRestoreInProgress = true;
+  try {
+    let result;
+    if (legacyFileId) {
+      const archivePath = path.join(restoreDirectory, "legacy.fktbackup");
+      await backupCloudStorage.download(String(req.params.provider), legacyFileId, archivePath);
+      result = await backupService.restoreBackupArchive({
+        pool: getPool(),
+        dataDirectory: dataDir,
+        archivePath,
+        encryptionKey: process.env.BACKUP_ENCRYPTION_KEY,
+        scope,
+        companyId,
+      });
+    } else {
+      if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(backupId)) {
+        return res.status(400).json({ error: "Identifikátor zálohovacej sady nie je platný." });
+      }
+      const files = await backupCloudStorage.listFiles(String(req.params.provider));
+      const databaseFile = files.find(({ name }) => (
+        new RegExp(`-${backupId}-parts-\\d{4}-database\\.(?:zip|fktdb)$`, "i").test(String(name))
+      ));
+      const partFiles = files
+        .filter(({ name }) => (
+          new RegExp(`-${backupId}-data-\\d{4}-of-\\d{4}\\.(?:zip|fktpart)$`, "i")
+            .test(String(name))
+        ))
+        .sort((left, right) => String(left.name).localeCompare(String(right.name)));
+      if (!databaseFile) throw new Error("V cloude sa nenašla databázová časť zálohy.");
+      const databasePath = path.join(restoreDirectory, "database.zip");
+      await backupCloudStorage.download(
+        String(req.params.provider),
+        databaseFile.id,
+        databasePath,
+      );
+      const dataPartPaths = [];
+      for (let index = 0; index < partFiles.length; index += 1) {
+        const partPath = path.join(restoreDirectory, `data-${index + 1}.zip`);
+        await backupCloudStorage.download(
+          String(req.params.provider),
+          partFiles[index].id,
+          partPath,
+        );
+        dataPartPaths.push(partPath);
+      }
+      result = await backupSetService.restoreBackupSet({
+        pool: getPool(),
+        dataDirectory: dataDir,
+        databaseArchivePath: databasePath,
+        dataPartPaths,
+        encryptionKey: process.env.BACKUP_ENCRYPTION_KEY,
+        scope,
+        companyId,
+      });
+    }
+    runtimeSettings = await appDataStore.getSettings(defaultSettings);
+    res.json({
+      success: true,
+      message: result.scope === "FULL"
+        ? "Úplná obnova databázy a súborov bola dokončená."
+        : `Obnova údajov firmy ${result.companyId} bola dokončená.`,
+      scope: result.scope,
+      companyId: result.companyId || null,
+    });
+  } catch (error) {
+    console.error(`Obnova cloudovej zálohy z ${req.params.provider} zlyhala: ${error.message}`);
+    res.status(400).json({ error: error.message });
+  } finally {
+    backupRestoreInProgress = false;
+    fs.rm(restoreDirectory, { recursive: true, force: true }, (error) => {
+      if (error) console.error(`Dočasné časti cloudovej obnovy sa nepodarilo odstrániť: ${error.message}`);
+    });
+  }
+});
+
 app.get("/api/system/users", (req, res) => {
   if (!isAdminRequest(req)) {
     const userKey = req.session.user?.key;
@@ -1580,11 +2500,13 @@ app.get("/api/documents/years", (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-async function getMaximumDocumentSequence(companyId, numbering) {
-  let maxNumber = 0;
+async function getMaximumDocumentSequences(companyId, numberings) {
+  const maxNumbers = numberings.map(() => 0);
   const considerNumber = (value) => {
-    const sequence = numbering.extract(value);
-    if (sequence !== null) maxNumber = Math.max(maxNumber, sequence);
+    numberings.forEach((numbering, index) => {
+      const sequence = numbering.extract(value);
+      if (sequence !== null) maxNumbers[index] = Math.max(maxNumbers[index], sequence);
+    });
   };
 
   const documentsDir = path.join(dataDir, "documents");
@@ -1616,7 +2538,11 @@ async function getMaximumDocumentSequence(companyId, numbering) {
 
   const databaseNumbers = await documentStore.getCompanyDocumentNumbers(companyId);
   databaseNumbers.forEach(considerNumber);
-  return maxNumber;
+  return maxNumbers;
+}
+
+async function getMaximumDocumentSequence(companyId, numbering) {
+  return (await getMaximumDocumentSequences(companyId, [numbering]))[0];
 }
 
 async function getNextLocalDocumentNumber(companyId, type, issueDateStr, settings) {
@@ -1629,6 +2555,49 @@ async function getNextLocalDocumentNumber(companyId, type, issueDateStr, setting
   await appDataStore.reserveCounter(companyId, type, counterYear, nextNumber);
   return numbering.formatNumber(nextNumber);
 }
+
+app.get("/api/documents/numbering/next", async (req, res) => {
+  const companyId = String(req.query.companyId || "").trim();
+  if (!companyId) {
+    return res.status(400).json({ error: "Vyberte firmu." });
+  }
+  if (!hasCompanyAccess(req, companyId)) {
+    return res.status(403).json({ error: "K tejto firme nemáte prístup." });
+  }
+
+  try {
+    const company = await appDataStore.getCompany(companyId);
+    if (!company) return res.status(404).json({ error: "Vybraná firma neexistuje." });
+
+    const issueDate = new Date().toISOString().slice(0, 10);
+    const companySettings = runtimeSettings.perCompany?.[companyId] || {};
+    const types = [
+      { type: "CP", label: "Cenová ponuka" },
+      { type: "ZP", label: "Zálohová faktúra" },
+      { type: "PP", label: "Faktúra (PP / FA / VF)" },
+      { type: "DP", label: "Dobropis" },
+      { type: "DDP", label: "Daňový doklad k prijatej platbe" },
+      { type: "DL", label: "Dodací list" },
+      { type: "OBJ", label: "Objednávka" },
+    ];
+    const numberings = types.map(({ type }) => createNumberingSequence(type, issueDate, companySettings));
+    const highestNumbers = await getMaximumDocumentSequences(companyId, numberings);
+    const rows = await Promise.all(types.map(async ({ type, label }, index) => {
+      const numbering = numberings[index];
+      const counter = await appDataStore.getCounter(companyId, type, numbering.year);
+      return {
+        type,
+        label,
+        year: numbering.year,
+        nextNumber: numbering.formatNumber(getNextSequenceValue(highestNumbers[index], counter)),
+      };
+    }));
+    res.json({ companyName: company.name || companyId, issueDate, rows });
+  } catch (error) {
+    console.error(`Náhľad číslovania firmy ${companyId} zlyhal: ${error.message}`);
+    res.status(500).json({ error: error.message });
+  }
+});
 
 function getDocumentNumberingType(doc) {
   const configuredType = String(doc.docType || "").trim().toUpperCase();

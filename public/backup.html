@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="sk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Záloha / Obnovenie | Fakturka.si</title>
+    <link rel="stylesheet" href="/navbar.css" />
+    <style>
+      body { margin: 0; padding: 20px; background: #f4f7f6; color: #263238; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .sticky-top { position: sticky; top: 0; z-index: 10; padding: 12px 0; background: #f4f7f6; }
+      main { max-width: 980px; margin: 0 auto; }
+      h1 { margin: 12px 0; }
+      h2 { margin: 0 0 12px; color: #0056b3; }
+      .card { margin: 16px 0; padding: 22px; border: 1px solid #dce4ec; border-radius: 8px; background: #fff; box-shadow: 0 2px 5px rgba(0,0,0,.04); }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+      label { display: block; margin: 0 0 6px; font-weight: 600; }
+      input, select { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid #bcc8d2; border-radius: 4px; font: inherit; }
+      input[type="checkbox"] { width: auto; margin-right: 8px; }
+      .check { display: flex; align-items: flex-start; margin: 14px 0; font-weight: 400; }
+      .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+      button { padding: 10px 16px; border: 0; border-radius: 4px; background: #0056b3; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+      button.secondary { background: #52606d; }
+      button.danger { background: #b42318; }
+      button:disabled { opacity: .55; cursor: wait; }
+      .help { color: #536471; font-size: 14px; line-height: 1.5; }
+      .warning { padding: 12px; border: 1px solid #f2cf76; border-radius: 5px; background: #fff8e1; color: #6a4b00; line-height: 1.5; }
+      .status { min-height: 24px; margin-top: 12px; white-space: pre-wrap; }
+      .status.error { color: #b42318; }
+      .status.success { color: #137333; }
+      .admin-blocked { display: none; }
+      .provider { margin: 12px 0; padding: 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; }
+      .backup-artifacts { display: grid; gap: 8px; margin-top: 12px; }
+      .backup-artifacts a { overflow-wrap: anywhere; }
+      .backup-check-results { overflow-x: auto; }
+      .backup-check-results table { width: 100%; margin-top: 12px; border-collapse: collapse; }
+      .backup-check-results th, .backup-check-results td { padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+      .status.warning { color: #8a5d00; }
+      [hidden] { display: none !important; }
+      @media (max-width: 600px) { body { padding: 12px; } .card { padding: 16px; } }
+    </style>
+  </head>
+  <body>
+    <div class="sticky-top">
+      <div class="top-nav" id="mainTopNav">
+        <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
+        <div class="top-nav-links"></div>
+      </div>
+      <h1>Záloha / Obnovenie</h1>
+    </div>
+
+    <main>
+      <div id="blockedMessage" class="card warning admin-blocked">
+        Táto stránka je dostupná iba prihlásenému Administrátorovi s odomknutým administrátorským režimom.
+      </div>
+      <div id="backupContent" class="admin-blocked">
+        <section class="card">
+          <h2>Vytvoriť zálohu</h2>
+          <p class="help">Formát nových záloh nastavuje premenná <code>BACKUP_FORMAT</code> v súbore <code>.env</code>. Zmena sa prejaví po reštarte aplikácie.</p>
+          <p id="backupFormatHelp" class="warning" role="status" aria-live="polite"></p>
+          <p class="help">Databázové pripojenie používa existujúce serverové premenné <code>MYSQL_HOST</code>, <code>MYSQL_PORT</code>, <code>MYSQL_DATABASE</code>, <code>MYSQL_USER</code> a <code>MYSQL_PASSWORD</code>. Heslo sa v tomto rozhraní nezobrazuje ani nemení.</p>
+          <div class="grid">
+            <div>
+              <label for="backupScope">Rozsah</label>
+              <select id="backupScope">
+                <option value="FULL">Celý systém</option>
+                <option value="COMPANY">Vybraná firma</option>
+              </select>
+            </div>
+            <div id="backupCompanyGroup" hidden>
+              <label for="backupCompany">Firma</label>
+              <select id="backupCompany"></select>
+            </div>
+            <div>
+              <label for="backupDestination">Umiestnenie zálohy</label>
+              <select id="backupDestination">
+                <option value="computer">Stiahnuť do počítača</option>
+                <option value="google">Google Drive</option>
+                <option value="onedrive">OneDrive</option>
+              </select>
+            </div>
+          </div>
+          <label class="check">
+            <input id="includeCredentials" type="checkbox" />
+            Zahrnúť uložené SMTP/IMAP heslá do zálohy
+          </label>
+          <p class="help"><code>BACKUP_ENCRYPTION_KEY</code> sa používa na šifrovanie OAuth tajomstiev a záloh <code>.fktbackup</code>. Nové ZIP zálohy šifrované nie sú. Staršie zálohy <code>.fktdb</code> a <code>.fktpart</code> zostávajú obnoviteľné s pôvodným kľúčom.</p>
+          <div class="actions">
+            <button id="createBackupBtn">Vytvoriť zálohu</button>
+          </div>
+          <div id="createStatus" class="status" role="status" aria-live="polite"></div>
+          <div id="backupArtifacts" class="backup-artifacts" aria-live="polite"></div>
+        </section>
+
+        <section class="card">
+          <h2>Obnoviť zálohu</h2>
+          <p class="warning">Úplná obnova prepíše údaje v databáze a obsah dátového priečinka. Obnova firmy nahradí iba záznamy a súbory danej firmy; zdieľaných klientov a ostatné firmy nemení.</p>
+          <p class="help">Pred obnovou na serveri overte voľné miesto. Obnova dočasne uchová nahraté časti aj pripravený priečinok DATA a pôvodné dáta ponechá na rollback; pri veľkej zálohe preto môže potrebovať približne dvojnásobok veľkosti DATA navyše.</p>
+          <div class="grid">
+            <div>
+              <label for="restoreScope">Rozsah obnovy</label>
+              <select id="restoreScope">
+                <option value="FULL">Úplná obnova</option>
+                <option value="COMPANY">Obnova vybranej firmy</option>
+              </select>
+            </div>
+            <div id="restoreCompanyGroup" hidden>
+              <label for="restoreCompany">Firma (voliteľné)</label>
+              <select id="restoreCompany"></select>
+              <p class="help">Ak firmu nevyberiete, obnoví sa firma uvedená v záložnom súbore. Môže ísť aj o firmu, ktorá už v systéme nie je.</p>
+            </div>
+            <div>
+              <label for="restoreFiles">Súbory zálohy</label>
+              <input id="restoreFiles" type="file" accept=".zip,.fktdb,.fktpart,.fktbackup,application/zip,application/octet-stream" multiple />
+            </div>
+          </div>
+          <p class="help">Pri ZIP zálohe vyberte databázový ZIP aj všetky ZIP časti DATA z rovnakej sady; každá dátová časť má najviac 1 GB. Súbor <code>.fktbackup</code> je samostatná šifrovaná záloha s limitom 2 GB. Podporované sú aj staršie súbory <code>.fktdb</code> a <code>.fktpart</code>.</p>
+          <p class="help">Overenie kontroluje úplnosť sady, čitateľnosť databázy a kontrolné súčty súborov. Nič neobnovuje ani nemení v databáze či DATA; na serveri môže dočasne vyžadovať miesto približne vo veľkosti rozbalených dát.</p>
+          <div class="form-group" style="margin-top:14px;">
+            <label for="restoreConfirmation">Potvrdenie</label>
+            <input id="restoreConfirmation" autocomplete="off" placeholder="OBNOVIŤ CELÚ ZÁLOHU alebo OBNOVIŤ FIRMU" />
+          </div>
+          <div class="actions">
+            <button id="verifyBackupBtn" type="button" class="secondary">Overiť vybrané súbory</button>
+            <button id="restoreBtn" class="danger">Obnoviť zo súboru</button>
+          </div>
+          <div id="verifyStatus" class="status" role="status" aria-live="polite"></div>
+          <div id="restoreStatus" class="status" role="status" aria-live="polite"></div>
+        </section>
+
+        <section class="card">
+          <h2>Kontrola dokladov vo Fakturuj.si</h2>
+          <p class="help">Kontrola porovná lokálne uložené vzdialené ID dokladov s Fakturuj.si. Je iba na čítanie: nič nevytvára, nemení ani nemaže. Overuje existenciu dokladu, nie zhodu jeho obsahu.</p>
+          <p class="help">Kontrolujú sa iba doklady s uloženým vzdialeným ID. Odpoveď 404 znamená, že ID sa vo Fakturuj.si nenašlo; chyba pripojenia, oprávnenia alebo limitu API sa označí ako neoverená, nie ako chýbajúca.</p>
+          <div class="grid">
+            <div>
+              <label for="fakturujCheckCompany">Firma</label>
+              <select id="fakturujCheckCompany"></select>
+            </div>
+          </div>
+          <div class="actions">
+            <button id="checkFakturujDocumentsBtn" type="button" class="secondary">Skontrolovať vzdialené doklady</button>
+          </div>
+          <div id="fakturujCheckStatus" class="status" role="status" aria-live="polite"></div>
+          <div id="fakturujCheckResults" class="backup-check-results"></div>
+        </section>
+
+        <section class="card">
+          <h2>Cloudové úložiská</h2>
+          <p class="help">Pripojenie vyžaduje OAuth aplikáciu vytvorenú vo vašom Google Cloud Console alebo Microsoft Azure Portal. Tajné kľúče aj OAuth tokeny sa ukladajú šifrovane pomocou <code>BACKUP_ENCRYPTION_KEY</code>. Google potrebuje scope <code>drive.file</code>; Microsoft delegated scopes <code>Files.ReadWrite.AppFolder</code> a <code>User.Read</code>.</p>
+          <p class="help">Pri zálohe bez hesiel sa vynechajú SMTP/IMAP heslá. Pri zálohe s heslami sú uložené heslá šifrované aplikáciou. Súbor starých nastavení <code>settings.json</code> sa neprikladá, pretože aktuálne nastavenia sú v databáze.</p>
+          <div class="provider">
+            <h3>Google Drive</h3>
+            <div class="grid">
+              <div><label for="googleClientId">OAuth Client ID</label><input id="googleClientId" autocomplete="off" /></div>
+              <div><label for="googleClientSecret">OAuth Client Secret</label><input id="googleClientSecret" type="password" autocomplete="new-password" placeholder="Ponechajte prázdne, ak ho nemeníte" /></div>
+            </div>
+            <div class="actions">
+              <button type="button" class="secondary" data-save-provider="google">Uložiť nastavenie</button>
+              <button type="button" data-connect-provider="google">Pripojiť Google Drive</button>
+            </div>
+            <div id="googleStatus" class="status" role="status"></div>
+          </div>
+          <div class="provider">
+            <h3>OneDrive</h3>
+            <div class="grid">
+              <div><label for="onedriveClientId">Application (client) ID</label><input id="onedriveClientId" autocomplete="off" /></div>
+              <div><label for="onedriveClientSecret">Client Secret</label><input id="onedriveClientSecret" type="password" autocomplete="new-password" placeholder="Ponechajte prázdne, ak ho nemeníte" /></div>
+              <div><label for="onedriveTenant">Tenant</label><input id="onedriveTenant" value="common" autocomplete="off" /></div>
+            </div>
+            <div class="actions">
+              <button type="button" class="secondary" data-save-provider="onedrive">Uložiť nastavenie</button>
+              <button type="button" data-connect-provider="onedrive">Pripojiť OneDrive</button>
+            </div>
+            <div id="onedriveStatus" class="status" role="status"></div>
+          </div>
+          <p class="help">Návratová adresa OAuth aplikácie, ktorú treba povoliť v nastaveniach Google/Microsoft:</p>
+          <code id="oauthRedirectUri"></code>
+          <div class="provider">
+            <h3>Obnova zo zálohy v cloude</h3>
+            <div class="grid">
+              <div>
+                <label for="cloudRestoreProvider">Úložisko</label>
+                <select id="cloudRestoreProvider">
+                  <option value="google">Google Drive</option>
+                  <option value="onedrive">OneDrive</option>
+                </select>
+              </div>
+              <div>
+                <label for="cloudBackupFile">Dostupná záloha</label>
+                <select id="cloudBackupFile"></select>
+              </div>
+            </div>
+            <div class="actions">
+              <button type="button" class="secondary" id="refreshCloudFilesBtn">Načítať zálohy</button>
+              <button type="button" class="danger" id="restoreCloudBtn">Obnoviť vybranú cloudovú zálohu</button>
+            </div>
+            <div id="cloudRestoreStatus" class="status" role="status"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+    <script src="/navbar.js"></script>
+    <script src="/backup.js"></script>
+  </body>
+</html>

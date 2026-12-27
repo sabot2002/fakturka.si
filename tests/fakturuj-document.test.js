@@ -1,9 +1,87 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { XMLParser, XMLValidator } = require("fast-xml-parser");
-const { fetchRemoteUbl, getRemoteCollection } = require("../fakturujDocument");
+const {
+  checkRemoteDocument,
+  checkRemoteDocuments,
+  fetchRemoteUbl,
+  getRemoteCollection,
+} = require("../fakturujDocument");
 
 const apiConfig = { url: "https://api.fakturuj.si/api/v2/", key: "test-key" };
+
+test("checks remote document existence and treats only 404 as missing", async () => {
+  const requests = [];
+  const exists = await checkRemoteDocument(
+    { docType: "VF", remoteId: "invoice/1" },
+    apiConfig,
+    async (url, options) => {
+      requests.push({ url, options });
+      return { data: { id: "invoice/1" } };
+    },
+  );
+  assert.deepEqual(exists, { status: "exists" });
+  assert.equal(
+    requests[0].url,
+    "https://api.fakturuj.si/api/v2/invoices/invoice%2F1",
+  );
+  assert.equal(requests[0].options.headers.Authorization, "Bearer test-key");
+
+  const missing = await checkRemoteDocument(
+    { docType: "CP", remoteId: "quotation-1" },
+    apiConfig,
+    async () => {
+      const error = new Error("missing");
+      error.response = { status: 404 };
+      throw error;
+    },
+  );
+  assert.deepEqual(missing, { status: "missing" });
+
+  const unauthorized = await checkRemoteDocument(
+    { docType: "CP", remoteId: "quotation-2" },
+    apiConfig,
+    async () => {
+      const error = new Error("unauthorized");
+      error.response = { status: 401 };
+      throw error;
+    },
+  );
+  assert.deepEqual(unauthorized, { status: "error", error: "HTTP 401" });
+});
+
+test("checks unsupported remote document types without making an API request", async () => {
+  let requestCount = 0;
+  const result = await checkRemoteDocument(
+    { docType: "DDP", remoteId: "tax-document-1" },
+    apiConfig,
+    async () => { requestCount += 1; },
+  );
+  assert.deepEqual(result, { status: "unsupported" });
+  assert.equal(requestCount, 0);
+});
+
+test("checks remote documents with bounded concurrency", async () => {
+  let activeRequests = 0;
+  let maximumConcurrentRequests = 0;
+  const results = await checkRemoteDocuments(
+    Array.from({ length: 9 }, (_, index) => ({
+      docType: "PP",
+      remoteId: `invoice-${index}`,
+    })),
+    apiConfig,
+    async () => {
+      activeRequests += 1;
+      maximumConcurrentRequests = Math.max(maximumConcurrentRequests, activeRequests);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      activeRequests -= 1;
+      return { data: {} };
+    },
+  );
+  assert.equal(results.length, 9);
+  assert.equal(results.every(({ status }) => status === "exists"), true);
+  assert.equal(maximumConcurrentRequests, 4);
+});
 
 test("downloads PP Peppol UBL from the Fakturuj.si invoice endpoint", async () => {
   const requests = [];

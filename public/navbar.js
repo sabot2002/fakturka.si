@@ -217,6 +217,96 @@ async function renderGlobalDrafts() {
   }
 }
 
+async function loadNextDocumentNumbers(dialog) {
+  const companyId = dialog.querySelector("#numberingCompany").value;
+  const status = dialog.querySelector("#numberingStatus");
+  const body = dialog.querySelector("#numberingResults");
+  const refreshButton = dialog.querySelector("#refreshNumberingBtn");
+  if (!companyId) {
+    status.textContent = "Vyberte firmu.";
+    body.replaceChildren();
+    return;
+  }
+
+  dialog.numberingRequestId = (dialog.numberingRequestId || 0) + 1;
+  const requestId = dialog.numberingRequestId;
+  refreshButton.disabled = true;
+  status.textContent = "Počítam nasledujúce čísla...";
+  body.replaceChildren();
+  try {
+    const response = await fetch(`/api/documents/numbering/next?companyId=${encodeURIComponent(companyId)}`);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Číslovanie sa nepodarilo načítať.");
+    if (dialog.numberingRequestId !== requestId) return;
+
+    for (const numbering of data.rows) {
+      const row = document.createElement("tr");
+      for (const value of [numbering.label, numbering.year, numbering.nextNumber]) {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        cell.style.padding = "9px";
+        cell.style.borderBottom = "1px solid #ddd";
+        row.append(cell);
+      }
+      body.append(row);
+    }
+    status.textContent = `Firma: ${data.companyName}. Výpočet k dátumu ${data.issueDate}.`;
+  } catch (error) {
+    if (dialog.numberingRequestId === requestId) status.textContent = error.message;
+  } finally {
+    if (dialog.numberingRequestId === requestId) refreshButton.disabled = false;
+  }
+}
+
+async function openNextDocumentNumbersDialog() {
+  const dialog = document.createElement("dialog");
+  dialog.setAttribute("aria-labelledby", "numberingDialogTitle");
+  dialog.style.cssText = "width:min(760px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;border:0;border-radius:10px;padding:24px;box-shadow:0 8px 32px #0004;";
+  dialog.innerHTML = `
+    <h2 id="numberingDialogTitle" style="margin-top:0;">Nasledujúce poradové čísla</h2>
+    <p style="color:#555;">Návrh vychádza z lokálnych dokladov, archívov a rezervovaného čítača. Nečíta ani nemení číslovanie vo Fakturuj.si; pred synchronizáciou ho tam nastavte podľa potreby.</p>
+    <label for="numberingCompany" style="display:block;margin:16px 0 6px;font-weight:600;">Firma</label>
+    <select id="numberingCompany" style="width:100%;padding:9px;border:1px solid #bbb;border-radius:4px;"></select>
+    <div id="numberingStatus" role="status" aria-live="polite" style="margin:12px 0;"></div>
+    <div style="overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;text-align:left;">
+        <thead><tr><th style="padding:9px;border-bottom:1px solid #ddd;">Typ dokladu</th><th style="padding:9px;border-bottom:1px solid #ddd;">Rok</th><th style="padding:9px;border-bottom:1px solid #ddd;">Nasledujúce číslo</th></tr></thead>
+        <tbody id="numberingResults"></tbody>
+      </table>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;">
+      <button id="refreshNumberingBtn" type="button" style="padding:8px 12px;cursor:pointer;">Aktualizovať</button>
+      <button id="closeNumberingBtn" type="button" style="padding:8px 12px;cursor:pointer;">Zavrieť</button>
+    </div>
+  `;
+  document.body.appendChild(dialog);
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  dialog.querySelector("#closeNumberingBtn").addEventListener("click", () => dialog.close());
+  dialog.querySelector("#refreshNumberingBtn").addEventListener("click", () => {
+    void loadNextDocumentNumbers(dialog);
+  });
+  dialog.querySelector("#numberingCompany").addEventListener("change", () => {
+    void loadNextDocumentNumbers(dialog);
+  });
+  dialog.showModal();
+
+  const status = dialog.querySelector("#numberingStatus");
+  try {
+    const response = await fetch("/api/companies");
+    const companies = await response.json();
+    if (!response.ok) throw new Error(companies.error || "Zoznam firiem sa nepodarilo načítať.");
+    const select = dialog.querySelector("#numberingCompany");
+    for (const company of companies) select.add(new Option(company.name, company.id));
+    if (companies.length === 0) {
+      status.textContent = "K vášmu účtu nie je priradená žiadna firma.";
+      return;
+    }
+    await loadNextDocumentNumbers(dialog);
+  } catch (error) {
+    status.textContent = error.message;
+  }
+}
+
 async function renderUserMenu() {
   const navLinks = document.querySelector(".top-nav-links") || document.getElementById("topNavLinks");
   if (!navLinks) return;
@@ -233,6 +323,7 @@ async function renderUserMenu() {
       
       const adminUnlockedUntil = Number(data.adminUnlockedUntil) || 0;
       const isAdmin = adminUnlockedUntil > Date.now();
+      const canAccessBackups = user.isAdmin === true || isAdmin;
       const btnBg = isAdmin ? "#ffc107" : "#ffffff";
       const btnColor = isAdmin ? "#000000" : "#333333";
       const icon = isAdmin ? "🔓" : "🔐";
@@ -242,9 +333,13 @@ async function renderUserMenu() {
             <button id="globalAdminBtn" style="padding: 8px 12px; font-size: 13px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; background-color: ${btnBg}; color: ${btnColor}; box-shadow: 0 1px 3px rgba(0,0,0,0.2);" onclick="toggleGlobalAdmin()">
                 ${icon} Lock / Unlock
             </button>
+            <button id="documentNumberingBtn" type="button" style="padding: 8px 8px; font-size: 12px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; background-color: #ffffff; color: #333333; box-shadow: 0 1px 3px rgba(0,0,0,0.2);">
+                🔢 Číslovanie
+            </button>
             <div class="user-menu-container" id="userMenuContainer" style="position: relative; display: inline-block;">
               <button class="user-menu-btn" id="userMenuBtn" style="background: none; border: none; color: white; font-weight: bold; cursor: pointer; font-size: 14px;">👤 ${displayName} ▼</button>
               <div class="user-menu-content" style="display: none; position: absolute; right: 0; background-color: #f9f9f9; min-width: 200px; box-shadow: 0px 8px 16px 0px rgba(0,0,0,0.2); z-index: 1000; border-radius: 4px; overflow: hidden; top: 100%;">
+                <a id="backupMenuLink" data-admin-account="${user.isAdmin === true ? "true" : "false"}" href="/backup.html" style="color: black; padding: 12px 16px; text-decoration: none; display: ${canAccessBackups ? "block" : "none"}; font-size: 14px;">🗄️ Záloha / Obnovenie</a>
                 <a href="/dashboard.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">🏠 Dashboard</a>
                 <a href="/companies.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">🏢 Moje firmy</a>
                 <a href="/clients.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">👥 Klienti / Dodávatelia</a>
@@ -265,6 +360,9 @@ async function renderUserMenu() {
       userMenuContainer.onmouseleave = () => userMenuContainer.querySelector(".user-menu-content").style.display = "none";
 
       navLinks.appendChild(menuElement);
+      menuElement.querySelector("#documentNumberingBtn").addEventListener("click", () => {
+        void openNextDocumentNumbersDialog();
+      });
       setGlobalAdminMode(isAdmin, adminUnlockedUntil);
     }
   } catch (e) {
@@ -408,6 +506,12 @@ function refreshGlobalAdminUi(
     isAdminUnlocked = Number(sessionStorage.getItem("adminUnlockedUntil")) > Date.now(),
     reloadDocument = false,
 ) {
+    const backupMenuLink = document.getElementById("backupMenuLink");
+    if (backupMenuLink) {
+        backupMenuLink.style.display = backupMenuLink.dataset.adminAccount === "true" || isAdminUnlocked
+            ? "block"
+            : "none";
+    }
     const adminActions = document.getElementById("adminActions");
     if (adminActions) adminActions.style.display = isAdminUnlocked ? "flex" : "none";
     window.dispatchEvent(new CustomEvent("global-admin-mode-change", {

@@ -45,6 +45,64 @@ function createNavbarContext() {
   };
 }
 
+function createMenuContext(authStatus) {
+  let menuHtml = "";
+  const backupMenuLink = {
+    style: {},
+    dataset: { adminAccount: authStatus.user?.isAdmin === true ? "true" : "false" },
+  };
+  const userMenuContainer = {
+    querySelector: () => ({ style: {} }),
+  };
+  const documentNumberingButton = { addEventListener: () => {} };
+  const navLinks = { appendChild: () => {} };
+  const context = {
+    CustomEvent: class CustomEvent {},
+    Date,
+    URLSearchParams,
+    document: {
+      addEventListener: () => {},
+      querySelector: () => navLinks,
+      getElementById: (id) => id === "backupMenuLink" ? backupMenuLink : null,
+      createElement: () => ({
+        set innerHTML(value) {
+          menuHtml = value;
+        },
+        get firstElementChild() {
+          return {
+            querySelector: (selector) => selector === ".user-menu-container"
+              ? userMenuContainer
+              : documentNumberingButton,
+          };
+        },
+      }),
+    },
+    fetch: async () => ({ json: async () => authStatus }),
+    sessionStorage: {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    window: {
+      dispatchEvent: () => {},
+      location: { pathname: "/", search: "", reload: () => {} },
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    fs.readFileSync(path.join(__dirname, "../public/navbar.js"), "utf8"),
+    context,
+  );
+  return {
+    renderUserMenu: context.renderUserMenu,
+    setGlobalAdminMode: context.setGlobalAdminMode,
+    getMenuHtml: () => menuHtml,
+    getBackupMenuDisplay: () => backupMenuLink.style.display,
+  };
+}
+
 test("does not reload a saved document while initializing admin mode", () => {
   const navbar = createNavbarContext();
 
@@ -59,4 +117,55 @@ test("reloads a saved document after an explicit admin mode change", () => {
   navbar.setGlobalAdminMode(true, Date.now() + 60_000, true);
 
   assert.equal(navbar.getReloadCount(), 1);
+});
+
+test("shows backup menu for the administrator account even when admin mode is locked", async () => {
+  const navbar = createMenuContext({
+    loggedIn: true,
+    user: { name: "Administrátor", isAdmin: true },
+    adminUnlockedUntil: null,
+  });
+
+  await navbar.renderUserMenu();
+
+  assert.match(navbar.getMenuHtml(), /href="\/backup\.html"/);
+  assert.equal(navbar.getBackupMenuDisplay(), "block");
+});
+
+test("shows the numbering preview button beside Lock / Unlock", async () => {
+  const navbar = createMenuContext({
+    loggedIn: true,
+    user: { name: "Používateľ", isAdmin: false },
+    adminUnlockedUntil: null,
+  });
+
+  await navbar.renderUserMenu();
+
+  assert.match(navbar.getMenuHtml(), /id="globalAdminBtn"[\s\S]*id="documentNumberingBtn"/);
+  assert.match(navbar.getMenuHtml(), /Číslovanie/);
+});
+
+test("updates backup menu visibility immediately when regular user's admin mode changes", async () => {
+  const lockedUser = createMenuContext({
+    loggedIn: true,
+    user: { name: "Používateľ", isAdmin: false },
+    adminUnlockedUntil: null,
+  });
+  const unlockedUser = createMenuContext({
+    loggedIn: true,
+    user: { name: "Používateľ", isAdmin: false },
+    adminUnlockedUntil: Date.now() + 60_000,
+  });
+
+  await lockedUser.renderUserMenu();
+  await unlockedUser.renderUserMenu();
+
+  assert.equal(lockedUser.getBackupMenuDisplay(), "none");
+  assert.equal(unlockedUser.getBackupMenuDisplay(), "block");
+
+  lockedUser.setGlobalAdminMode(true, Date.now() + 60_000);
+  assert.equal(lockedUser.getBackupMenuDisplay(), "block");
+
+  lockedUser.setGlobalAdminMode(false);
+  assert.equal(lockedUser.getBackupMenuDisplay(), "none");
 });
