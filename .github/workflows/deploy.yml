@@ -19,3 +19,4 @@ jobs:
             git reset --hard origin/main
             cd /opt/faktury
             docker compose restart faktury-app
+#toto je test
