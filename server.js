@@ -1,5 +1,6 @@
 const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
+process.env.PUPPETEER_CACHE_DIR = path.join(__dirname, ".cache", "puppeteer");
 const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || "tajny_kluc_pre_sifrovanie_hesiel_123";
 const {
   decryptText: decryptSecret,

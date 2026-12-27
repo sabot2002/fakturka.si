@@ -1,0 +1,59 @@
+name: Increment app version
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: app-version-main
+  cancel-in-progress: false
+
+jobs:
+  increment:
+    if: ${{ !contains(github.event.head_commit.message, '[skip app version]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out latest main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Increment version, commit, and tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main --tags
+            git reset --hard origin/main
+
+            current_version="$(tr -d '\r\n' < public/app-version.txt)"
+            next_version="$(node -e 'process.stdout.write(require("./appVersion").nextAppVersion(process.argv[1]))' "$current_version")"
+            tag="v${next_version}"
+            if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null; then
+              echo "Tag ${tag} already exists; refusing to overwrite it."
+              exit 1
+            fi
+
+            printf '%s\n' "$next_version" > public/app-version.txt
+            git add public/app-version.txt
+            git commit -m "chore: release ${tag} [skip app version]"
+            git tag -a "$tag" -m "Release ${tag}"
+
+            if git push origin HEAD:main "refs/tags/${tag}"; then
+              exit 0
+            fi
+
+            git tag -d "$tag"
+            echo "Push attempt ${attempt} failed; retrying from latest main."
+          done
+
+          echo "Could not push the app version after five attempts."
+          exit 1

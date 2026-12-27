@@ -176,7 +176,10 @@
   <body>
     <div class="sticky-top">
       <div class="top-nav" id="mainTopBar">
-        <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
+        <div class="top-nav-brand-group">
+          <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
+          <span id="appVersion" class="top-nav-version" aria-label="Verzia aplikácie">1.00</span>
+        </div>
         <div class="global-company-switcher">
           <label for="globalCompanySelect">Firma:</label>
           <select id="globalCompanySelect" data-company-selector-managed="true" aria-label="Aktívna firma" onchange="changeActiveCompany()">
@@ -304,6 +307,7 @@
     </dialog>
 
     <script src="/navbar.js"></script>
+    <script src="/appVersion.js"></script>
     <script src="/payment.js"></script>
     <script src="/fakturujWorkflow.js"></script>
     <script src="/dashboardPreferences.js"></script>

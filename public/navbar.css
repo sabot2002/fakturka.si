@@ -16,6 +16,16 @@
   color: white;
   text-decoration: none;
 }
+.top-nav-brand-group {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
+.top-nav-version {
+  color: #d3dce4;
+  font-size: 12px;
+}
 .global-company-switcher {
   display: flex;
   align-items: center;
