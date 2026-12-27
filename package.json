@@ -4,7 +4,7 @@
   "description": "Generátor cenových ponúk s napojením na Fakturuj.si",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
+    "start": "node scripts/start.js",
     "dev": "nodemon server.js",
     "db:migrate": "node scripts/migrate.js",
     "postinstall": "node scripts/install-puppeteer.js",
