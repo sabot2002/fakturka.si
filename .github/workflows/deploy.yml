@@ -15,6 +15,7 @@ jobs:
           key: ${{ secrets.SSH_KEY }}
           script: |
             cd /opt/faktury/app_code
-            git pull origin main
+            git fetch origin main
+            git reset --hard origin/main
             cd /opt/faktury
             docker compose restart faktury-app
