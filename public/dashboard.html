@@ -384,12 +384,13 @@
         const yearSelect = document.getElementById("globalYearSelect");
         const yearBox = document.getElementById("yearSelectBox");
         yearSelect.innerHTML = "";
-        let visibleYears = [];
-        if (compId && appSettings.perCompany && appSettings.perCompany[compId] && appSettings.perCompany[compId].visibleYears) {
-          visibleYears = appSettings.perCompany[compId].visibleYears;
-        } else { visibleYears = [new Date().getFullYear().toString()]; }
+        const companySettings = appSettings.perCompany?.[compId] || {};
+        const activeYear = String(companySettings.accountingYear || new Date().getFullYear());
+        let visibleYears = companySettings.visibleYears || [new Date().getFullYear().toString()];
+        visibleYears = [...new Set([...visibleYears.map(String), activeYear])];
         visibleYears.sort((a, b) => parseInt(b) - parseInt(a));
         visibleYears.forEach((y) => { yearSelect.innerHTML += `<option value="${y}">${y}</option>`; });
+        yearSelect.value = activeYear;
         yearBox.style.display = visibleYears.length <= 1 ? "none" : "flex";
       }
       function updateCreateLinks() {

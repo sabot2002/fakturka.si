@@ -60,21 +60,83 @@ test("derives next remote sequence from all clients and all pages", async () => 
   assert.equal(requests.some(({ url }) => url.endsWith("/quotations")), true);
 });
 
-test("refuses to guess when Fakturuj has no matching documents", async () => {
+test("starts an empty annual Fakturuj series at the first number for that year", async () => {
+  const next = await getRemoteNextDocumentNumber(
+    "PP",
+    apiConfig,
+    createNumberingSequence("PP", "2026-12-28", {
+      numbering_pp: { prefix: "PP", format: "YYCCC" },
+    }),
+    async (url) => {
+      if (url.endsWith("/numbering-series")) {
+        return response([{
+          documentType: "invoice-index",
+          isDefault: true,
+          numberPrefix: "PP",
+          documentNumberFormat: "CUSTOM",
+          customNumberPattern: "YYCCC",
+        }]);
+      }
+      if (url.endsWith("/clients")) return response([{ _id: "client-1" }]);
+      return response([{ invoiceNumber: "PP25012" }]);
+    },
+  );
+
+  assert.deepEqual(next, {
+    lastNumber: null,
+    nextNumber: "PP26001",
+    lastIndex: 0,
+    matchedCount: 0,
+  });
+});
+
+test("starts an empty annual advance-invoice series at the first number for that year", async () => {
+  const next = await getRemoteNextDocumentNumber(
+    "ZP",
+    apiConfig,
+    createNumberingSequence("ZP", "2026-12-28", {
+      numbering_zp: { prefix: "ZP", format: "YYCCC" },
+    }),
+    async (url) => {
+      if (url.endsWith("/numbering-series")) {
+        return response([{
+          documentType: "advance-invoice-index",
+          isDefault: true,
+          numberPrefix: "ZP",
+          documentNumberFormat: "CUSTOM",
+          customNumberPattern: "YYCCC",
+        }]);
+      }
+      if (url.endsWith("/clients")) return response([{ _id: "client-1" }]);
+      assert.equal(url.endsWith("/advance-invoices"), true);
+      return response([]);
+    },
+  );
+
+  assert.deepEqual(next, {
+    lastNumber: null,
+    nextNumber: "ZP26001",
+    lastIndex: 0,
+    matchedCount: 0,
+  });
+});
+
+test("refuses to guess when a non-annual Fakturuj series has no matching documents", async () => {
   await assert.rejects(
     getRemoteNextDocumentNumber(
-      "CP",
+      "PP",
       apiConfig,
-      createNumberingSequence("CP", "2026-12-28", {
-        numbering_cp: { prefix: "CP", format: "YYCCC" },
+      createNumberingSequence("PP", "2026-12-28", {
+        numbering_pp: { prefix: "PP", format: "CCC" },
       }),
       async (url) => {
         if (url.endsWith("/numbering-series")) {
           return response([{
-            documentType: "quotation-index",
+            documentType: "invoice-index",
             isDefault: true,
-            numberPrefix: "CP",
-            documentNumberFormat: "YEAR_INDEX",
+            numberPrefix: "PP",
+            documentNumberFormat: "CUSTOM",
+            customNumberPattern: "CCC",
           }]);
         }
         if (url.endsWith("/clients")) return response([{ _id: "client-1" }]);

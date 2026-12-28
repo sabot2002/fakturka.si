@@ -250,7 +250,7 @@ async function loadNextDocumentNumbers(dialog) {
       }
       body.append(row);
     }
-    status.textContent = `Firma: ${data.companyName}. Výpočet k dátumu ${data.issueDate}.`;
+    status.textContent = `Firma: ${data.companyName}. Aktívny účtovný rok ${data.accountingYear}.`;
   } catch (error) {
     if (dialog.numberingRequestId === requestId) status.textContent = error.message;
   } finally {

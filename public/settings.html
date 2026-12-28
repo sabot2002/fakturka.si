@@ -111,6 +111,12 @@
         <h3 id="specificSettingsTitle" style="color: #0056b3; margin-top: 0;">Nastavenia pre firmu</h3>
 
         <div class="form-group">
+          <label for="accountingYear">Aktívny účtovný rok</label>
+          <input type="number" id="accountingYear" min="1900" max="9999" step="1" />
+          <small>Nové doklady sa očíslujú a zaradia do tohto účtovného roka. Dátumy vystavenia, dodania a splatnosti sa nemenia. Zmena roka už vytvorené doklady neprečísluje.</small>
+        </div>
+
+        <div class="form-group">
           <label>Názov XLSX súboru pre import/export cenníka (napr. sklad_vertis.xlsx)</label>
           <div style="display: flex; gap: 10px;">
             <input type="text" id="itemsFileName" value="sablona-sklad.xlsx" placeholder="sablona-sklad.xlsx" style="flex: 1;" />
@@ -640,6 +646,8 @@
         document.getElementById("specificSettingsTitle").textContent = comp ? `Nastavenia pre firmu: ${comp.name}` : "Nastavenia pre firmu";
 
         const cSet = globalSettings.perCompany && globalSettings.perCompany[companyId] ? globalSettings.perCompany[companyId] : {};
+        const accountingYear = String(cSet.accountingYear || new Date().getFullYear());
+        document.getElementById("accountingYear").value = accountingYear;
         const apiAvailable = globalSettings.fakturujApiAvailability?.[String(companyId)] === true;
         const useFakturujApi = document.getElementById("useFakturujApi");
         useFakturujApi.checked = apiAvailable && cSet.useFakturujApi !== false;
@@ -661,10 +669,13 @@
         document.getElementById("noPeppolSend").checked = cSet.noPeppolSend === true;
 
         let visibleYears = cSet.visibleYears || [new Date().getFullYear().toString()];
+        visibleYears = [...new Set([...visibleYears.map(String), accountingYear])];
         let yearsHtml = "";
-        availableYears.forEach(y => {
-            const isChecked = visibleYears.includes(y.toString()) ? "checked" : "";
-            yearsHtml += `<label><input type="checkbox" class="year-cb" value="${y}" ${isChecked}> ${y}</label>`;
+        [...new Set([...availableYears.map(String), accountingYear])]
+          .sort((a, b) => Number(b) - Number(a))
+          .forEach((year) => {
+            const isChecked = visibleYears.includes(year) ? "checked" : "";
+            yearsHtml += `<label><input type="checkbox" class="year-cb" value="${year}" ${isChecked}> ${year}</label>`;
         });
         document.getElementById("yearsContainer").innerHTML = yearsHtml;
 
@@ -775,9 +786,15 @@
           globalSettings.docColorPP = document.getElementById("docColorPP").value;
           
           const selectedYears = Array.from(document.querySelectorAll(".year-cb:checked")).map(cb => cb.value);
+          const accountingYear = document.getElementById("accountingYear").value;
+          if (!/^\d{4}$/.test(accountingYear) || Number(accountingYear) < 1900 || Number(accountingYear) > 9999) {
+            return alert("Aktívny účtovný rok musí byť celé číslo od 1900 do 9999.");
+          }
+          if (!selectedYears.includes(accountingYear)) selectedYears.push(accountingYear);
 
           if (!globalSettings.perCompany) globalSettings.perCompany = {};
           globalSettings.perCompany[selectedCompanyId] = {
+            accountingYear,
             itemsFileName: document.getElementById("itemsFileName").value,
             visibleYears: selectedYears,
             cpPaymentMethod: document.getElementById("cpPaymentMethod").value,

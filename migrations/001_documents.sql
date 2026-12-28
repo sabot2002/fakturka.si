@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS documents (
   remote_number VARCHAR(80) NULL,
   remote_status VARCHAR(40) NOT NULL DEFAULT 'CREATED',
   issue_date DATE NOT NULL,
+  accounting_year SMALLINT UNSIGNED NOT NULL,
   delivery_date DATE NULL,
   valid_until DATE NULL,
   currency CHAR(3) NOT NULL DEFAULT 'EUR',
@@ -26,6 +27,7 @@ CREATE TABLE IF NOT EXISTS documents (
   UNIQUE KEY uq_documents_company_number (company_id, document_number),
   UNIQUE KEY uq_documents_company_remote (company_id, remote_id),
   KEY idx_documents_company_date (company_id, issue_date),
+  KEY idx_documents_accounting_year (accounting_year),
   KEY idx_documents_client (client_id),
   KEY idx_documents_type_status (doc_type, remote_status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

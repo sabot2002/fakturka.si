@@ -27,11 +27,21 @@ function numberingError(message, statusCode = 409) {
   return Object.assign(new Error(message), { statusCode });
 }
 
+function isYearBasedSeries(series) {
+  if (series.documentNumberFormat !== "CUSTOM") {
+    return String(series.documentNumberFormat || "").includes("YEAR");
+  }
+  return /Y{2,4}/i.test(String(series.customNumberPattern || ""));
+}
+
 function assertDocumentNumberMatchesRemoteNext(documentType, documentNumber, remoteSequence) {
   const type = String(documentType || "").toUpperCase();
   if (String(documentNumber || "") !== remoteSequence.nextNumber) {
+    const sequenceStatus = remoteSequence.lastNumber
+      ? `Vo Fakturuj.si je posledný doklad ${remoteSequence.lastNumber} a nasleduje ${remoteSequence.nextNumber}`
+      : `Vo Fakturuj.si zatiaľ v tomto ročnom období nie je doklad; prvé číslo je ${remoteSequence.nextNumber}`;
     throw numberingError(
-      `Číslovanie typu ${type} sa nezhoduje. Vo Fakturuj.si je posledný doklad ${remoteSequence.lastNumber} a nasleduje ${remoteSequence.nextNumber}, ale lokálny doklad má číslo ${documentNumber || "bez čísla"}. Synchronizácia bola zablokovaná. Manuálne zosúlaďte číslovanie vo Fakturuj.si alebo opravte lokálny doklad.`,
+      `Číslovanie typu ${type} sa nezhoduje. ${sequenceStatus}, ale lokálny doklad má číslo ${documentNumber || "bez čísla"}. Synchronizácia bola zablokovaná. Manuálne zosúlaďte číslovanie vo Fakturuj.si alebo opravte lokálny doklad.`,
     );
   }
   return true;
@@ -114,6 +124,12 @@ async function getRemoteNextDocumentNumber(
       "Prefix číselného radu vo Fakturuj.si sa nezhoduje s lokálnym číslovaním. Skontrolujte nastavenie pred synchronizáciou.",
     );
   }
+  if (defaultPattern.documentNumberFormat === "CUSTOM"
+    && String(defaultPattern.customNumberPattern || "") !== String(numbering.format || "")) {
+    throw numberingError(
+      "Vlastný formát číselného radu vo Fakturuj.si sa nezhoduje s lokálnym číslovaním. Skontrolujte nastavenie pred synchronizáciou.",
+    );
+  }
   const overlappingSeries = typeSeries.filter((entry) => (
     String(entry.numberPrefix || "") === String(defaultPattern.numberPrefix || "")
     && entry.documentNumberFormat === defaultPattern.documentNumberFormat
@@ -152,6 +168,14 @@ async function getRemoteNextDocumentNumber(
     }))
     .filter((document) => document.number && document.index !== null);
   if (matchingNumbers.length === 0) {
+    if (isYearBasedSeries(defaultPattern)) {
+      return {
+        lastNumber: null,
+        nextNumber: numbering.formatNumber(1),
+        lastIndex: 0,
+        matchedCount: 0,
+      };
+    }
     throw numberingError(
       `Vo Fakturuj.si sa nenašiel doklad typu ${type} v aktuálnom číselnom rade a období. Nasledujúce číslo nemožno bezpečne určiť; synchronizácia bola zablokovaná.`,
     );

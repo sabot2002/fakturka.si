@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const { getPool } = require("./db");
 const documentDataStore = require("./documentDataStore");
+const { normalizeAccountingYear } = require("./documentNumbering");
 
 class DocumentStoreError extends Error {
   constructor(message, status = 400) {
@@ -199,6 +200,7 @@ function mapDocument(row, relations) {
     type: typeNames[docType] || "Dokument",
     date: createdAt,
     issueDate,
+    accountingYear: String(row.accounting_year || metadata.accountingYear || issueDate.slice(0, 4)),
     deliveryDate: row.delivery_date instanceof Date
       ? row.delivery_date.toISOString().slice(0, 10)
       : row.delivery_date ? String(row.delivery_date).slice(0, 10) : null,
@@ -271,8 +273,8 @@ async function list(year = "all") {
       );
     } else {
       [rows] = await connection.execute(
-        "SELECT * FROM documents WHERE doc_type = 'CP' AND issue_date >= ? AND issue_date < ? ORDER BY issue_date DESC, created_at DESC",
-        [`${year}-01-01`, `${Number(year) + 1}-01-01`],
+        "SELECT * FROM documents WHERE doc_type = 'CP' AND accounting_year = ? ORDER BY issue_date DESC, created_at DESC",
+        [Number(year)],
       );
     }
 
@@ -284,6 +286,7 @@ async function list(year = "all") {
         docType: doc.docType,
         type: doc.type,
         date: doc.issueDate,
+        accountingYear: doc.accountingYear,
         createdAt: doc.date,
         grandTotal: doc.summary?.grandTotal || "0.00 €",
         clientId: doc.clientId,
@@ -299,6 +302,18 @@ async function list(year = "all") {
         xmlDeliveryStatus: doc.xmlDeliveryStatus || null,
       };
     });
+  } finally {
+    connection.release();
+  }
+}
+
+async function listYears() {
+  const connection = await getPool().getConnection();
+  try {
+    const [rows] = await connection.execute(
+      "SELECT DISTINCT accounting_year FROM documents WHERE accounting_year IS NOT NULL ORDER BY accounting_year DESC",
+    );
+    return rows.map((row) => String(row.accounting_year));
   } finally {
     connection.release();
   }
@@ -630,6 +645,10 @@ async function saveQuotation(input, createdBy, assignedNumber = null) {
   const companyId = String(input.companyId);
   const clientId = String(input.clientId);
   const issueDate = asDate(input.issueDate, "vystavenia", true);
+  const requestedAccountingYear = normalizeAccountingYear(
+    input.accountingYear,
+    issueDate.slice(0, 4),
+  );
   const deliveryDate = asDate(input.deliveryDate, "dodania");
   const validUntil = asDate(input.validUntil, "platnosti");
   let originalItems = input.items?.item || [];
@@ -665,6 +684,13 @@ async function saveQuotation(input, createdBy, assignedNumber = null) {
     const documentNumber = existingNumberIsDraft
       ? assignedNumber || existingNumber
       : existingNumber || assignedNumber || `CP-DRAFT-${documentId.slice(0, 8).toUpperCase()}`;
+    const oldPayload = existing ? parseJson(existing.metadata) : {};
+    const accountingYear = existing && !existingNumberIsDraft
+      ? normalizeAccountingYear(
+        existing.accounting_year || oldPayload.accountingYear,
+        issueDate.slice(0, 4),
+      )
+      : requestedAccountingYear;
     if (existing && documentNumber !== existingNumber) {
       const [duplicateRows] = await connection.execute(
         `SELECT id FROM documents
@@ -677,7 +703,6 @@ async function saveQuotation(input, createdBy, assignedNumber = null) {
         throw new DocumentStoreError("Číslo cenovej ponuky už používa iný doklad.", 409);
       }
     }
-    const oldPayload = existing ? parseJson(existing.metadata) : {};
     const emailSentAt = existing?.email_sent_at || null;
     const xmlDeliveryStatus = existing?.xml_delivery_status || null;
     const xmlDeliveryRecipient = existing?.xml_delivery_recipient || null;
@@ -696,6 +721,7 @@ async function saveQuotation(input, createdBy, assignedNumber = null) {
       type: "Cenová ponuka",
       date: now,
       issueDate,
+      accountingYear,
       deliveryDate,
       validUntil,
       companyId,
@@ -731,7 +757,7 @@ async function saveQuotation(input, createdBy, assignedNumber = null) {
     if (existing) {
       await connection.execute(
         `UPDATE documents
-         SET client_id = ?, document_number = ?, remote_status = ?, issue_date = ?, delivery_date = ?,
+         SET client_id = ?, document_number = ?, remote_status = ?, issue_date = ?, accounting_year = ?, delivery_date = ?,
              valid_until = ?, subtotal = ?, discount_total = ?, vat_total = ?,
              grand_total = ?, currency = ?, metadata = ?, remote_changes_pending = ?,
              remote_tax_document_may_exist = ?, email_sent_at = ?,
@@ -743,6 +769,7 @@ async function saveQuotation(input, createdBy, assignedNumber = null) {
           documentNumber,
           doc.remoteStatus,
           issueDate,
+          Number(accountingYear),
           deliveryDate,
           validUntil,
           amounts.subtotal,
@@ -766,11 +793,11 @@ async function saveQuotation(input, createdBy, assignedNumber = null) {
       await connection.execute(
         `INSERT INTO documents (
           id, doc_type, company_id, client_id, document_number, remote_status,
-          issue_date, delivery_date, valid_until, subtotal, discount_total,
+          issue_date, accounting_year, delivery_date, valid_until, subtotal, discount_total,
           vat_total, grand_total, currency, metadata, created_by,
           remote_changes_pending, remote_tax_document_may_exist, email_sent_at,
           xml_delivery_status, xml_delivery_recipient, xml_sent_at, paid_at
-        ) VALUES (?, 'CP', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, 'CP', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           documentId,
           companyId,
@@ -778,6 +805,7 @@ async function saveQuotation(input, createdBy, assignedNumber = null) {
           documentNumber,
           doc.remoteStatus,
           issueDate,
+          Number(accountingYear),
           deliveryDate,
           validUntil,
           amounts.subtotal,
@@ -1073,6 +1101,7 @@ module.exports = {
   getAdvancePaymentSummary,
   getCompanyDocumentNumbers,
   getByRouteId,
+  listYears,
   listRemoteDocuments,
   listAdvancePayments,
   listAdvancePaymentSummaries,

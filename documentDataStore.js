@@ -135,6 +135,7 @@ const DOCUMENT_METADATA_FIELDS = new Set([
   "createdBy",
   "date",
   "issueDate",
+  "accountingYear",
   "deliveryDate",
   "validUntil",
   "currency",
@@ -456,6 +457,7 @@ async function migrateLegacyDocumentData(connection) {
   const documentColumns = await getTableColumns(connection, "documents");
   if (!documentColumns.size) throw new Error("Tabuľka documents neexistuje.");
   const documentColumnDefinitions = {
+    accounting_year: "SMALLINT UNSIGNED NULL",
     email_sent_at: "DATETIME NULL",
     xml_delivery_status: "VARCHAR(16) NULL",
     xml_delivery_recipient: "TEXT NULL",
@@ -468,6 +470,15 @@ async function migrateLegacyDocumentData(connection) {
     if (!documentColumns.has(column)) {
       await connection.query(`ALTER TABLE documents ADD COLUMN ${column} ${definition}`);
     }
+  }
+  await connection.query(
+    "UPDATE documents SET accounting_year = YEAR(issue_date) WHERE accounting_year IS NULL",
+  );
+  const [accountingYearIndexes] = await connection.query(
+    "SHOW INDEX FROM documents WHERE Key_name = 'idx_documents_accounting_year'",
+  );
+  if (accountingYearIndexes.length === 0) {
+    await connection.query("ALTER TABLE documents ADD INDEX idx_documents_accounting_year (accounting_year)");
   }
   let itemColumns = await getTableColumns(connection, "document_items");
   if (!itemColumns.size) throw new Error("Tabuľka document_items neexistuje.");

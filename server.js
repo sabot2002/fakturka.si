@@ -93,6 +93,7 @@ const {
   createNumberingSequence,
   getCounterAfterDelete,
   getNextSequenceValue,
+  normalizeAccountingYear,
 } = require("./documentNumbering");
 const appDataStore = require("./appDataStore");
 const backupService = require("./backupService");
@@ -103,6 +104,11 @@ const {
   groupBackupFiles,
 } = require("./backupCloudStorage");
 const { getPool } = require("./db");
+
+function getCompanyAccountingYear(companyId, settings, fallbackYear = new Date().getFullYear()) {
+  const companySettings = settings.perCompany?.[String(companyId)] || {};
+  return normalizeAccountingYear(companySettings.accountingYear, fallbackYear);
+}
 const app = express();
 const PORT = process.env.PORT || 8080;
 const backupFormat = getBackupFormat();
@@ -822,7 +828,11 @@ function persistAdvancePaymentTaxDocument(advanceDoc, payment, number, vatPayer)
   const taxDocumentId = `${advanceDoc.companyId}_${number}`;
   if (!getFilePath(taxDocumentId)) {
     const taxDocument = buildAdvancePaymentTaxDocument(advanceDoc, payment, number, vatPayer);
-    const taxDocYear = taxDocument.issueDate.slice(0, 4);
+    taxDocument.accountingYear = normalizeAccountingYear(
+      advanceDoc.accountingYear,
+      taxDocument.issueDate.slice(0, 4),
+    );
+    const taxDocYear = taxDocument.accountingYear;
     const taxDocDir = path.join(dataDir, "documents", taxDocYear);
     if (!fs.existsSync(taxDocDir)) fs.mkdirSync(taxDocDir, { recursive: true });
     fs.writeFileSync(
@@ -2083,6 +2093,18 @@ app.post("/api/settings", async (req, res) => {
 
     removeLegacyMainUserSettings(newSettings);
 
+    for (const [companyId, companySettings] of Object.entries(newSettings.perCompany || {})) {
+      if (!companySettings || typeof companySettings !== "object"
+        || !Object.hasOwn(companySettings, "accountingYear")) {
+        continue;
+      }
+      try {
+        companySettings.accountingYear = normalizeAccountingYear(companySettings.accountingYear);
+      } catch (error) {
+        return res.status(400).json({ error: `Firma ${companyId}: ${error.message}` });
+      }
+    }
+
     // OPRAVA: noPeppolSend a testMode sú teraz perCompany, netreba globálnu kontrolu
     delete newSettings.adminPassword;
     delete newSettings.fakturujApiAvailability;
@@ -2492,16 +2514,29 @@ app.put("/api/companies/:id", async (req, res) => {
   } else res.status(404).json({ error: "Nenájdené" });
 });
 
-app.get("/api/documents/years", (req, res) => {
+app.get("/api/documents/years", async (req, res) => {
   try {
     const baseDocsDir = path.join(dataDir, "documents");
-    if (!fs.existsSync(baseDocsDir)) return res.json([new Date().getFullYear().toString()]);
     let years = new Set([new Date().getFullYear().toString()]);
-    fs.readdirSync(baseDocsDir).forEach(f => {
-      if (fs.statSync(path.join(baseDocsDir, f)).isDirectory() && /^\d{4}$/.test(f)) years.add(f);
-    });
+    for (const companySettings of Object.values(runtimeSettings.perCompany || {})) {
+      const accountingYear = String(companySettings?.accountingYear || "");
+      if (/^\d{4}$/.test(accountingYear)
+        && Number(accountingYear) >= 1900 && Number(accountingYear) <= 9999) {
+        years.add(accountingYear);
+      }
+    }
+    if (fs.existsSync(baseDocsDir)) {
+      fs.readdirSync(baseDocsDir).forEach((entry) => {
+        if (fs.statSync(path.join(baseDocsDir, entry)).isDirectory() && /^\d{4}$/.test(entry)) {
+          years.add(entry);
+        }
+      });
+    }
+    (await documentStore.listYears()).forEach((year) => years.add(String(year)));
     res.json(Array.from(years).sort((a, b) => b - a));
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
 async function getMaximumDocumentSequences(companyId, numberings) {
@@ -2577,6 +2612,7 @@ app.get("/api/documents/numbering/next", async (req, res) => {
 
     const issueDate = new Date().toISOString().slice(0, 10);
     const companySettings = runtimeSettings.perCompany?.[companyId] || {};
+    const accountingYear = getCompanyAccountingYear(companyId, runtimeSettings);
     const types = [
       { type: "CP", label: "Cenová ponuka" },
       { type: "ZP", label: "Zálohová faktúra" },
@@ -2598,7 +2634,7 @@ app.get("/api/documents/numbering/next", async (req, res) => {
         nextNumber: numbering.formatNumber(getNextSequenceValue(highestNumbers[index], counter)),
       };
     }));
-    res.json({ companyName: company.name || companyId, issueDate, rows });
+    res.json({ companyName: company.name || companyId, accountingYear, rows });
   } catch (error) {
     console.error(`Náhľad číslovania firmy ${companyId} zlyhal: ${error.message}`);
     res.status(500).json({ error: error.message });
@@ -2622,7 +2658,11 @@ async function reconcileNumberingAfterDelete(doc) {
 
   const issueDate = String(doc.issueDate || doc.date || "").slice(0, 10);
   const companySettings = runtimeSettings.perCompany?.[companyId] || {};
-  const numbering = createNumberingSequence(type, issueDate, companySettings);
+  const accountingYear = normalizeAccountingYear(doc.accountingYear, issueDate.slice(0, 4));
+  const numbering = createNumberingSequence(type, issueDate, {
+    ...companySettings,
+    accountingYear,
+  });
   const currentCounter = await appDataStore.getCounter(companyId, type, numbering.year);
   if (currentCounter < 1) return;
 
@@ -2794,6 +2834,9 @@ app.post("/api/save-document", async (req, res) => {
       }
       const needsLocalNumber = !data.documentNumber
         || String(existingDocument?.number || "").startsWith("CP-DRAFT-");
+      data.accountingYear = existingDocument && !needsLocalNumber
+        ? normalizeAccountingYear(existingDocument.accountingYear, issueDateStr.slice(0, 4))
+        : getCompanyAccountingYear(String(data.companyId), runtimeSettings, issueDateStr.slice(0, 4));
       const localNumber = needsLocalNumber
         ? await getNextLocalDocumentNumber(String(data.companyId), "CP", issueDateStr, runtimeSettings)
         : null;
@@ -2804,10 +2847,6 @@ app.post("/api/save-document", async (req, res) => {
       );
       return res.json({ success: true, ...result });
     }
-
-    const issueYear = issueDateStr.split("-")[0];
-    const docsDir = path.join(dataDir, "documents", issueYear);
-    if (!fs.existsSync(docsDir)) fs.mkdirSync(docsDir, { recursive: true });
 
     if (data.documentNumber) {
       const filePath = getFilePath(data.documentNumber);
@@ -2865,6 +2904,14 @@ app.post("/api/save-document", async (req, res) => {
       fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build(xmlObj));
       return res.json({ success: true, documentNumber: data.documentNumber, updated: true });
     }
+
+    data.accountingYear = getCompanyAccountingYear(
+      String(data.companyId),
+      runtimeSettings,
+      issueDateStr.slice(0, 4),
+    );
+    const docsDir = path.join(dataDir, "documents", data.accountingYear);
+    if (!fs.existsSync(docsDir)) fs.mkdirSync(docsDir, { recursive: true });
 
     let safeType = normalizedType === "FA" || normalizedType === "VF" ? "PP" : normalizedType;
     const companyId = data.companyId;
@@ -2933,7 +2980,7 @@ app.get("/api/documents", async (req, res) => {
     if (!fs.existsSync(baseDocsDir)) return res.json(filterAccessibleDocuments(documents));
     const parser = new XMLParser();
 
-    const processDir = (dirPath) => {
+    const processDir = (dirPath, archiveYear = null) => {
         if (!fs.existsSync(dirPath)) return;
         fs.readdirSync(dirPath).filter(f => f.endsWith(".xml")).forEach(file => {
             const doc = parser.parse(fs.readFileSync(path.join(dirPath, file), "utf8")).document;
@@ -2949,6 +2996,7 @@ app.get("/api/documents", async (req, res) => {
                     docType,
                     type: doc.type, 
                     date: doc.issueDate || doc.date, 
+                    accountingYear: String(doc.accountingYear || archiveYear || doc.issueDate?.slice(0, 4) || ""),
                     createdAt: doc.date,
                     grandTotal: doc.summary?.grandTotal || "0.00 €", clientId: doc.clientId, companyId: doc.companyId, 
                     advanceRequested: documentStore.getAdvanceInvoiceTotal(doc),
@@ -2975,8 +3023,12 @@ app.get("/api/documents", async (req, res) => {
 
     if (yearParam === "all") {
         processDir(baseDocsDir);
-        fs.readdirSync(baseDocsDir).filter(f => fs.statSync(path.join(baseDocsDir, f)).isDirectory()).forEach(year => { processDir(path.join(baseDocsDir, year)); });
-    } else { processDir(path.join(baseDocsDir, yearParam)); }
+        fs.readdirSync(baseDocsDir)
+          .filter((entry) => fs.statSync(path.join(baseDocsDir, entry)).isDirectory())
+          .forEach((year) => processDir(path.join(baseDocsDir, year), year));
+    } else {
+      processDir(path.join(baseDocsDir, yearParam), yearParam);
+    }
 
     const paymentSummaries = await documentStore.listAdvancePaymentSummaries();
     const summariesByKey = new Map(
@@ -4511,10 +4563,12 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
     }
     if (!doc.remoteId && ["CP", "ZP", "PP"].includes(sequenceType)) {
       const issueDate = String(doc.issueDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
+      const companySettings = runtimeSettings.perCompany?.[String(doc.companyId)] || {};
+      const accountingYear = normalizeAccountingYear(doc.accountingYear, issueDate.slice(0, 4));
       const numbering = createNumberingSequence(
         sequenceType,
         issueDate,
-        runtimeSettings.perCompany?.[String(doc.companyId)] || {},
+        { ...companySettings, accountingYear },
       );
       const remoteSequence = await getRemoteNextDocumentNumber(sequenceType, apiConfig, numbering);
       assertDocumentNumberMatchesRemoteNext(sequenceType, doc.number, remoteSequence);
