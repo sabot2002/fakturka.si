@@ -1327,6 +1327,43 @@ async function reserveCounter(companyId, documentType, year, value) {
   }
 }
 
+async function allocateNextCounter(companyId, documentType, year, highestExisting) {
+  const connection = await getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.execute(
+      `INSERT IGNORE INTO number_counters (company_id, document_type, year_value, last_number)
+       VALUES (?, ?, ?, 0)`,
+      [String(companyId), String(documentType).toUpperCase(), String(year)],
+    );
+    const [rows] = await connection.execute(
+      `SELECT last_number FROM number_counters
+       WHERE company_id = ? AND document_type = ? AND year_value = ?
+       FOR UPDATE`,
+      [String(companyId), String(documentType).toUpperCase(), String(year)],
+    );
+    if (rows.length !== 1) throw new Error("Čítač poradových čísel sa nenašiel.");
+    const nextNumber = Math.max(Number(rows[0].last_number) || 0, Number(highestExisting) || 0) + 1;
+    await connection.execute(
+      `UPDATE number_counters SET last_number = ?
+       WHERE company_id = ? AND document_type = ? AND year_value = ?`,
+      [
+        nextNumber,
+        String(companyId),
+        String(documentType).toUpperCase(),
+        String(year),
+      ],
+    );
+    await connection.commit();
+    return nextNumber;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 async function setCounterIfUnchanged(companyId, documentType, year, expectedValue, value) {
   const connection = await getConnection();
   try {
@@ -1461,6 +1498,7 @@ module.exports = {
   replaceCatalogItems,
   getCounter,
   reserveCounter,
+  allocateNextCounter,
   setCounterIfUnchanged,
   clearLegacyCounterForSequence,
   migrateLegacyData,

@@ -660,9 +660,23 @@ async function saveQuotation(input, createdBy, assignedNumber = null) {
 
     const now = new Date().toISOString();
     const documentId = existing?.id || crypto.randomUUID();
-    const documentNumber = existing?.document_number
-      || assignedNumber
-      || `CP-DRAFT-${documentId.slice(0, 8).toUpperCase()}`;
+    const existingNumber = String(existing?.document_number || "");
+    const existingNumberIsDraft = existingNumber.startsWith("CP-DRAFT-");
+    const documentNumber = existingNumberIsDraft
+      ? assignedNumber || existingNumber
+      : existingNumber || assignedNumber || `CP-DRAFT-${documentId.slice(0, 8).toUpperCase()}`;
+    if (existing && documentNumber !== existingNumber) {
+      const [duplicateRows] = await connection.execute(
+        `SELECT id FROM documents
+         WHERE company_id = ? AND document_number = ? AND id <> ?
+         LIMIT 1
+         FOR UPDATE`,
+        [companyId, documentNumber, documentId],
+      );
+      if (duplicateRows.length > 0) {
+        throw new DocumentStoreError("Číslo cenovej ponuky už používa iný doklad.", 409);
+      }
+    }
     const oldPayload = existing ? parseJson(existing.metadata) : {};
     const emailSentAt = existing?.email_sent_at || null;
     const xmlDeliveryStatus = existing?.xml_delivery_status || null;
@@ -717,7 +731,7 @@ async function saveQuotation(input, createdBy, assignedNumber = null) {
     if (existing) {
       await connection.execute(
         `UPDATE documents
-         SET client_id = ?, remote_status = ?, issue_date = ?, delivery_date = ?,
+         SET client_id = ?, document_number = ?, remote_status = ?, issue_date = ?, delivery_date = ?,
              valid_until = ?, subtotal = ?, discount_total = ?, vat_total = ?,
              grand_total = ?, currency = ?, metadata = ?, remote_changes_pending = ?,
              remote_tax_document_may_exist = ?, email_sent_at = ?,
@@ -726,6 +740,7 @@ async function saveQuotation(input, createdBy, assignedNumber = null) {
          WHERE id = ?`,
         [
           clientId,
+          documentNumber,
           doc.remoteStatus,
           issueDate,
           deliveryDate,

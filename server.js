@@ -59,6 +59,10 @@ const { createExpenseArchive, safeFileName } = require("./expenseArchive");
 const { syncFakturujExpenses } = require("./fakturujExpenses");
 const { syncImapAttachments, verifyImapConnection } = require("./imapExpenseSync");
 const {
+  assertDocumentNumberMatchesRemoteNext,
+  getRemoteNextDocumentNumber,
+} = require("./fakturujNumbering");
+const {
   ImapSettingsError,
   isImapEnabled,
   validateImapSettings,
@@ -2548,11 +2552,13 @@ async function getMaximumDocumentSequence(companyId, numbering) {
 async function getNextLocalDocumentNumber(companyId, type, issueDateStr, settings) {
   const cSet = settings.perCompany?.[companyId] || {};
   const numbering = createNumberingSequence(type, issueDateStr, cSet);
-  let maxNumber = await getMaximumDocumentSequence(companyId, numbering);
-  const counterYear = numbering.year;
-  const databaseCounter = await appDataStore.getCounter(companyId, type, counterYear);
-  const nextNumber = getNextSequenceValue(maxNumber, databaseCounter);
-  await appDataStore.reserveCounter(companyId, type, counterYear, nextNumber);
+  const maxNumber = await getMaximumDocumentSequence(companyId, numbering);
+  const nextNumber = await appDataStore.allocateNextCounter(
+    companyId,
+    type,
+    numbering.year,
+    maxNumber,
+  );
   return numbering.formatNumber(nextNumber);
 }
 
@@ -2759,8 +2765,9 @@ app.post("/api/save-document", async (req, res) => {
     }
 
     if (type === "CP") {
+      let existingDocument = null;
       if (data.documentNumber) {
-        const existingDocument = await documentStore.getByRouteId(data.documentNumber);
+        existingDocument = await documentStore.getByRouteId(data.documentNumber);
         if (existingDocument
           && String(existingDocument.companyId) !== String(data.companyId)) {
           return res.status(403).json({ error: "Dokument patrí inej firme." });
@@ -2785,8 +2792,9 @@ app.post("/api/save-document", async (req, res) => {
           delete data.remoteChangesPending;
         }
       }
-      const apiMode = getFakturujApiMode(data.companyId);
-      const localNumber = !apiMode.enabled && !data.documentNumber
+      const needsLocalNumber = !data.documentNumber
+        || String(existingDocument?.number || "").startsWith("CP-DRAFT-");
+      const localNumber = needsLocalNumber
         ? await getNextLocalDocumentNumber(String(data.companyId), "CP", issueDateStr, runtimeSettings)
         : null;
       const result = await documentStore.saveQuotation(
@@ -2861,34 +2869,50 @@ app.post("/api/save-document", async (req, res) => {
     let safeType = normalizedType === "FA" || normalizedType === "VF" ? "PP" : normalizedType;
     const companyId = data.companyId;
     
-    const documentNumber = await getNextLocalDocumentNumber(companyId, safeType, issueDateStr, runtimeSettings);
-    
-    // Nahradenie lomítok, aby sa nevytvárali podpriečinky v súborovom systéme
-    const safeFileName = documentNumber.replace(/\//g, "-");
-
-    const xmlObj = {
-      document: { 
-        number: documentNumber, 
-        docType: safeType,
-        type: safeType === "CP" ? "Cenová ponuka"
-          : safeType === "ZP" ? "Zálohová faktúra"
-            : safeType === "DP" ? "Dobropis"
-              : "Faktúra",
-        date: new Date().toISOString(), 
-        isLocked: false, 
-        createdBy: req.session.user ? req.session.user.name : "Neznámy", 
-        ...data,
-        docType: safeType,
-        type: safeType === "CP" ? "Cenová ponuka"
-          : safeType === "ZP" ? "Zálohová faktúra"
-            : safeType === "DP" ? "Dobropis"
-              : "Faktúra",
-        remoteStatus: safeType === "DP" ? "OPEN" : data.remoteStatus || "CREATED",
+    const documentTypeLabel = safeType === "CP" ? "Cenová ponuka"
+      : safeType === "ZP" ? "Zálohová faktúra"
+        : safeType === "DP" ? "Dobropis"
+          : "Faktúra";
+    let documentNumber;
+    let createdFile = false;
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      documentNumber = await getNextLocalDocumentNumber(
+        companyId,
+        safeType,
+        issueDateStr,
+        runtimeSettings,
+      );
+      const safeFileName = documentNumber.replace(/\//g, "-");
+      const filePath = path.join(docsDir, `${companyId}_${safeFileName}.xml`);
+      const xmlObj = {
+        document: {
+          number: documentNumber,
+          docType: safeType,
+          type: documentTypeLabel,
+          date: new Date().toISOString(),
+          isLocked: false,
+          createdBy: req.session.user ? req.session.user.name : "Neznámy",
+          ...data,
+          number: documentNumber,
+          docType: safeType,
+          type: documentTypeLabel,
+          remoteStatus: safeType === "DP" ? "OPEN" : data.remoteStatus || "CREATED",
+        },
+      };
+      try {
+        fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build(xmlObj), { flag: "wx" });
+        createdFile = true;
+        break;
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
       }
-    };
-
-    const fileName = `${companyId}_${safeFileName}.xml`;
-    fs.writeFileSync(path.join(docsDir, fileName), new XMLBuilder({ format: true }).build(xmlObj));
+    }
+    if (!createdFile) {
+      throw new documentStore.DocumentStoreError(
+        "Nepodarilo sa bezpečne prideliť jedinečné číslo dokladu. Skúste to znova.",
+        409,
+      );
+    }
     res.json({ success: true, documentNumber: `${companyId}_${documentNumber}`, updated: false });
   } catch (error) {
     const status = error instanceof documentStore.DocumentStoreError ? error.status : 500;
@@ -4479,6 +4503,22 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
         : String(doc.number || "").includes("PP") ? "PP"
           : String(doc.number || "").includes("ZP") ? "ZP"
             : "CP");
+    const sequenceType = dType === "FA" || dType === "VF" ? "PP" : dType;
+    if (dType === "CP" && String(doc.number || "").startsWith("CP-DRAFT-")) {
+      return res.status(409).json({
+        error: "Cenová ponuka ešte nemá poradové číslo. Otvorte ju a uložte; systém jej pridelí jedinečné číslo a potom ju môžete synchronizovať.",
+      });
+    }
+    if (!doc.remoteId && ["CP", "ZP", "PP"].includes(sequenceType)) {
+      const issueDate = String(doc.issueDate || new Date().toISOString().slice(0, 10)).slice(0, 10);
+      const numbering = createNumberingSequence(
+        sequenceType,
+        issueDate,
+        runtimeSettings.perCompany?.[String(doc.companyId)] || {},
+      );
+      const remoteSequence = await getRemoteNextDocumentNumber(sequenceType, apiConfig, numbering);
+      assertDocumentNumberMatchesRemoteNext(sequenceType, doc.number, remoteSequence);
+    }
     if (dType === "CP" && LOCKED_QUOTATION_STATES.has(String(doc.remoteStatus || "").toUpperCase())) {
       return res.status(409).json({
         error: "Cenová ponuka je schválená alebo už fakturovaná; jej zmeny nemožno odoslať.",
@@ -4504,6 +4544,11 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
     if (dType === "DDP") {
       return res.status(409).json({
         error: "Synchronizácia DDP je pozastavená: Fakturuj.si API nevracia číslo ani UBL daňového dokladu k prijatej platbe.",
+      });
+    }
+    if (!["CP", "ZP", "PP"].includes(sequenceType)) {
+      return res.status(409).json({
+        error: `Synchronizácia dokladu typu ${dType} zatiaľ nie je podporovaná. Doklad nebol odoslaný.`,
       });
     }
 
@@ -4625,8 +4670,10 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
     let endpoint = "/invoices";
     if (dType === "CP") {
         endpoint = "/quotations";
+        payload.quotationNumber = doc.number;
     } else if (dType === "ZP") {
         endpoint = "/advance-invoices";
+        payload.advanceInvoiceNumber = doc.number;
         
         // NOVÉ: Výpočet sumToPay pre zálohovú faktúru
         let sumToPay = 0;
@@ -4637,6 +4684,8 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
             sumToPay = parseFloat(String(val).replace(/[^\d.,-]/g, "").replace(",", ".")) || 0;
         }
         payload.sumToPay = sumToPay;
+    } else {
+        payload.invoiceNumber = doc.number;
     }
 
     const requestHeaders = databaseDocument
@@ -4644,6 +4693,7 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
       : headers;
     const response = await axios.post(`${baseUrl}${endpoint}`, payload, { headers: requestHeaders });
     const data = response.data;
+    const returnedNumberMismatch = String(data.number || "") !== String(doc.number || "");
     
     let msg = `Dokument bol úspešne odoslaný do Fakturuj.si!\nČíslo dokladu: ${data.number}\nOdkaz: ${data.url}`;
 
@@ -4656,6 +4706,13 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
       if (dType === "CP") await documentStore.updateRemoteStatus(req.params.id, "CREATED");
     } else {
       fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build({ document: doc }));
+    }
+
+    if (returnedNumberMismatch) {
+      scheduleDocumentArchive(doc, apiConfig);
+      return res.status(409).json({
+        error: `Fakturuj.si vytvoril doklad s číslom ${data.number || "bez čísla"} namiesto požadovaného ${doc.number}. Vzdialený doklad bol prepojený s lokálnym záznamom, aby sa pri opakovaní nevytvoril ďalší. Je potrebný manuálny zásah.`,
+      });
     }
 
         if (req.body.sendToCustomer) {
@@ -4755,6 +4812,7 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
     res.json({ success: true, message: msg });
 
   } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
     const errMsg = err.response?.data ? JSON.stringify(err.response.data) : err.message;
     res.status(err.response ? 502 : 500).json({ error: `Chyba z Fakturuj.si: ${errMsg}` });
   }

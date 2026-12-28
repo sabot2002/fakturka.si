@@ -22,6 +22,7 @@ function createNumberingSequence(type, issueDateStr, companySettings = {}) {
 
   return {
     year: String(date.getFullYear()),
+    prefix,
     pattern: new RegExp(
       `^${escapeRegExp(prefix)}${escapeRegExp(counterPrefix)}(\\d{${counterLength}})${escapeRegExp(counterSuffix)}$`,
     ),
