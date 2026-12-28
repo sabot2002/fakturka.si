@@ -300,6 +300,9 @@
         <p id="fakturujApiModeHelp" style="font-size:13px; color:#555; margin-top:-12px;">
           Pri vypnutom API sa doklady ukladajú iba lokálne a používajú lokálne číslovanie.
         </p>
+        <p style="font-size:13px; color:#555; margin-top:-10px;">
+          Faktúry PP/VF sa pri synchronizácii iba uložia do Fakturuj.si. Peppol sa uvoľní až po úspešnom odoslaní e-mailu zákazníkovi.
+        </p>
         <div class="checkbox-group" style="background:#fff8e1; border-color:#ffe08a;">
           <input type="checkbox" id="autoIssueAdvancePaymentTaxDocument" />
           <label for="autoIssueAdvancePaymentTaxDocument">Automaticky vystaviť DDP pri každej zaevidovanej úhrade zálohovej faktúry</label>
@@ -309,8 +312,11 @@
         </p>
         <div class="checkbox-group admin-only-settings" data-admin-only style="background:#e2e3e5; border-color:#d6d8db; margin-top:-10px;">
           <input type="checkbox" id="noPeppolSend" data-locked="true" />
-          <label for="noPeppolSend">Neodosielať na Finančnú správu (Iba Admin)</label>
+          <label for="noPeppolSend">Zablokovať odosielanie cez Peppol (Iba Admin)</label>
         </div>
+        <p class="admin-only-settings" data-admin-only style="font-size:13px; color:#555; margin-top:-10px;">
+          Ak je voľba zapnutá, synchronizácia ani odoslanie e-mailu nespustí Peppol. E-mail zákazníkovi sa tým neblokuje.
+        </p>
         
         <!-- ============================================== -->
         <!-- GLOBÁLNE NASTAVENIA -->
@@ -366,6 +372,7 @@
 
     <script src="/dashboardPreferences.js"></script>
     <script src="/navbar.js"></script>
+    <script src="/appVersion.js"></script>
     <script>
       let globalSettings = {};
       let allCompanies = [];

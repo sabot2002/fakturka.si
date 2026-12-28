@@ -16,6 +16,9 @@ const DOCUMENT_COMPANY_FIELDS = {
   zip: "zip",
   country: "country",
   countryCode: "country_code",
+  contactPerson: "contact_person",
+  contactEmail: "contact_email",
+  contactPhone: "contact_phone",
   iban: "iban",
   bankConnection: "bank_connection",
   dphNote: "dph_note",
@@ -62,6 +65,9 @@ const SNAPSHOT_TABLES_SQL = [
     zip VARCHAR(32) NULL,
     country VARCHAR(100) NULL,
     country_code VARCHAR(10) NULL,
+    contact_person VARCHAR(255) NULL,
+    contact_email VARCHAR(320) NULL,
+    contact_phone VARCHAR(64) NULL,
     iban VARCHAR(64) NULL,
     bank_connection VARCHAR(255) NULL,
     dph_note TEXT NULL,
@@ -453,6 +459,19 @@ async function migrateLegacyDocumentData(connection) {
     completed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`);
   for (const statement of SNAPSHOT_TABLES_SQL) await connection.query(statement);
+  const companySnapshotColumns = await getTableColumns(connection, "document_company_snapshots");
+  const companySnapshotColumnDefinitions = {
+    contact_person: "VARCHAR(255) NULL",
+    contact_email: "VARCHAR(320) NULL",
+    contact_phone: "VARCHAR(64) NULL",
+  };
+  for (const [column, definition] of Object.entries(companySnapshotColumnDefinitions)) {
+    if (!companySnapshotColumns.has(column)) {
+      await connection.query(
+        `ALTER TABLE document_company_snapshots ADD COLUMN ${column} ${definition}`,
+      );
+    }
+  }
 
   const documentColumns = await getTableColumns(connection, "documents");
   if (!documentColumns.size) throw new Error("Tabuľka documents neexistuje.");

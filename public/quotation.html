@@ -191,7 +191,7 @@
           <button class="btn btn-secondary" id="printDocumentBtn" onclick="preparePrint()">
             🖨️ Vytlačiť / PDF
           </button>
-          <a href="/dashboard.html" class="btn btn-danger">Späť</a>
+          <a href="/dashboard.html?tab=CP" class="btn btn-danger" onclick="return returnToDocumentList()">Späť</a>
 
           <button
             class="btn btn-primary"
@@ -772,7 +772,9 @@
     <div class="custom-text-box" id="customTextBox" style="display: none"></div>
 
     <script src="/navbar.js"></script>
+    <script src="/appVersion.js"></script>
     <script src="/fakturujWorkflow.js"></script>
+    <script src="/dashboardPreferences.js"></script>
     <script src="/quotation_main.js"></script>
     <script src="/quotation_ui.js"></script>
     <script src="/quotation_api.js"></script>
@@ -869,10 +871,13 @@
             <div id="emailXmlAttachmentRow" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
                 <div style="display: flex; align-items: center; gap: 10px;">
                     <input type="checkbox" id="attachXml" checked style="width: 18px; height: 18px;">
-                    <label for="attachXml" style="font-size: 14px; margin: 0;">XML (Peppol z Fakturuj.si)</label>
+                    <label for="attachXml" style="font-size: 14px; margin: 0;">XML z Fakturuj.si</label>
                 </div>
                 <button type="button" class="btn btn-small" style="background: #6f42c1; padding: 2px 8px; font-size: 12px;" onclick="downloadXmlFromModal()">📥 Stiahnuť</button>
             </div>
+            <small id="emailXmlAttachmentHelp" style="display:block; margin: -5px 0 10px; color:#666;">
+                Pred prvým odoslaním cez Peppol ide o ISDOC XML z Fakturuj.si.
+            </small>
 
             <label style="display:block; margin-bottom:5px; font-weight:bold; font-size:14px; margin-top: 15px;">Vlastné prílohy:</label>
             <input type="file" id="emailCustomAttachments" multiple style="font-size: 14px;" onchange="handleCustomAttachments(this)">

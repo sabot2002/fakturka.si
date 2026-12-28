@@ -1074,15 +1074,61 @@ async function setEmailDelivery(routeId, delivery) {
       updates.push(`${column} = ?`);
       values.push(transform(delivery[field]));
     }
-    if (Object.prototype.hasOwnProperty.call(delivery, "customerDeliveryMethod")) {
-      const metadata = parseJson(row.metadata);
-      metadata.customerDeliveryMethod = delivery.customerDeliveryMethod;
+    const metadataFields = [
+      "customerDeliveryMethod",
+      "peppolStatus",
+      "peppolFsReportState",
+      "peppolFsReportReason",
+      "peppolFsReportCode",
+      "peppolStatusReason",
+      "peppolSentAt",
+      "peppolDeliveredAt",
+      "peppolFsReportedAt",
+    ];
+    const metadata = parseJson(row.metadata);
+    let metadataChanged = false;
+    for (const field of metadataFields) {
+      if (!Object.prototype.hasOwnProperty.call(delivery, field)) continue;
+      metadata[field] = delivery[field] ?? null;
+      metadataChanged = true;
+    }
+    if (metadataChanged) {
       updates.push("metadata = ?");
       values.push(JSON.stringify(metadata));
     }
     await connection.execute(
       `UPDATE documents SET ${updates.join(", ")} WHERE id = ?`,
       [...values, row.id],
+    );
+    return true;
+  } finally {
+    connection.release();
+  }
+}
+
+async function setPeppolDelivery(routeId, delivery) {
+  const connection = await getPool().getConnection();
+  try {
+    const row = await findRow(connection, routeId);
+    if (!row) return false;
+    const metadata = parseJson(row.metadata);
+    for (const field of [
+      "peppolStatus",
+      "peppolFsReportState",
+      "peppolFsReportReason",
+      "peppolFsReportCode",
+      "peppolStatusReason",
+      "peppolSentAt",
+      "peppolDeliveredAt",
+      "peppolFsReportedAt",
+    ]) {
+      if (Object.prototype.hasOwnProperty.call(delivery, field)) {
+        metadata[field] = delivery[field] ?? null;
+      }
+    }
+    await connection.execute(
+      "UPDATE documents SET metadata = ? WHERE id = ?",
+      [JSON.stringify(metadata), row.id],
     );
     return true;
   } finally {
@@ -1110,6 +1156,7 @@ module.exports = {
   recordAdvancePayment,
   saveQuotation,
   setEmailDelivery,
+  setPeppolDelivery,
   setEmailSentAt,
   setLocked,
   updateRemoteInfo,

@@ -362,7 +362,11 @@
               .find((id) => id && companies.some((company) => String(company.id) === String(id)));
             select.value = preferredId != null ? String(preferredId) : (companies.length ? String(companies[0].id) : "");
             if (select.value) localStorage.setItem("activeCompanyId", select.value);
-            applyDefaultDashboardTab(userPreferences.dashboardDefaultTab);
+            const requestedTab = new URLSearchParams(window.location.search).get("tab");
+            const tabOverride = window.dashboardTabs.some((tab) => tab.id === requestedTab)
+              ? requestedTab
+              : userPreferences.dashboardDefaultTab;
+            applyDefaultDashboardTab(tabOverride);
             window.dispatchEvent(new CustomEvent("global-company-change", {
               detail: { companyId: select.value },
             }));
@@ -797,6 +801,23 @@
           const doc = allDocs.find((item) => `${item.companyId}_${item.number}` === id);
           const docType = doc ? getDocumentType(doc) : "CP";
           const previousState = select?.dataset.currentState || doc?.remoteStatus || "CREATED";
+          if (newStatus === "SENT") {
+              try {
+                  const response = await fetch(
+                      `/api/documents/${encodeURIComponent(id)}/mark-sent-to-customer`,
+                      { method: "POST" },
+                  );
+                  const data = await response.json();
+                  if (!response.ok || !data.success) {
+                      alert("Chyba: " + (data.error || "Stav dokladu sa nepodarilo zmeniť."));
+                  }
+                  loadDocuments();
+              } catch (err) {
+                  alert("Chyba komunikácie.");
+                  loadDocuments();
+              }
+              return;
+          }
           if (docType === "ZP" && !doc.remoteId && ["PAID", "PARTIALLY_PAID"].includes(newStatus)) {
               if (select) select.value = previousState;
               window.openAdvancePaymentDialog(id, doc.remainingAmount, null, loadDocuments);

@@ -101,6 +101,42 @@
 .nav-dropdown-content a:hover {
   background-color: #f1f2f6;
 }
+.draft-menu-item {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid #eee;
+}
+.draft-menu-item:last-child {
+  border-bottom: 0;
+}
+.nav-dropdown-content .draft-menu-item a {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 8px 10px 12px;
+}
+.draft-menu-details {
+  display: block;
+  color: #888;
+  font-size: 11px;
+}
+.draft-delete-button {
+  flex: 0 0 32px;
+  margin-right: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #dc3545;
+  cursor: pointer;
+  font: inherit;
+  font-size: 27px;
+  font-weight: 500;
+  line-height: 1;
+}
+.draft-delete-button:hover,
+.draft-delete-button:focus-visible {
+  background: #fde8ea;
+}
 .nav-alert-link {
   color: #dc3545 !important;
   font-weight: bold !important;

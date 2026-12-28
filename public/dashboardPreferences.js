@@ -26,7 +26,26 @@ function normalizeDashboardPreferences(preferences, {
   return { dashboardDefaultCompanyId, dashboardDefaultTab };
 }
 
+function dashboardTabForDocumentType(docType) {
+  switch (String(docType || "").toUpperCase()) {
+    case "CP":
+      return "CP";
+    case "ZP":
+      return "ZP";
+    case "PP":
+    case "VF":
+      return "PP";
+    case "DP":
+      return "DP";
+    case "DDP":
+      return "DDP";
+    default:
+      return "all";
+  }
+}
+
 if (typeof window !== "undefined") window.dashboardTabs = dashboardTabs;
+if (typeof window !== "undefined") window.dashboardTabForDocumentType = dashboardTabForDocumentType;
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { dashboardTabs, normalizeDashboardPreferences };
+  module.exports = { dashboardTabs, dashboardTabForDocumentType, normalizeDashboardPreferences };
 }

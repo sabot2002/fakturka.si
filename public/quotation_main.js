@@ -20,6 +20,32 @@ let parentDpDocument = null;
 let currentUserSession = null;
 let currentAllowedClients = []; 
 
+function getDraftSeries(type) {
+  if (type === "ZP") return { prefix: "draft_zp_", counterKey: "next_draft_zp" };
+  if (type === "PP" || type === "VF") return { prefix: "draft_pp_", counterKey: "next_draft_pp" };
+  return { prefix: "draft_cp_", counterKey: "next_draft_num" };
+}
+
+function allocateDraftNumber(type, storage = localStorage) {
+  const { prefix, counterKey } = getDraftSeries(type);
+  const highestExisting = Object.keys(storage)
+    .filter((key) => key.startsWith(prefix))
+    .map((key) => Number.parseInt(key.slice(prefix.length), 10))
+    .filter((value) => Number.isSafeInteger(value) && value > 0)
+    .reduce((highest, value) => Math.max(highest, value), 0);
+  const storedNext = Number.parseInt(storage.getItem(counterKey), 10);
+  const nextNumber = Math.max(
+    Number.isSafeInteger(storedNext) && storedNext > 0 ? storedNext : 1,
+    highestExisting + 1,
+  );
+  try {
+    storage.setItem(counterKey, String(nextNumber + 1));
+  } catch (error) {
+    console.warn("Číselník konceptov sa nepodarilo aktualizovať; ďalšie číslo sa odvodí z uložených konceptov.", error);
+  }
+  return String(nextNumber);
+}
+
 window.onload = async () => {
   await window.globalCompanyReady;
   try {
@@ -309,17 +335,9 @@ function initEditor(idParam, draftParam, fromParam, defaultCompanyId, fromZpPara
       document.getElementById("pageTitle").textContent = `Nová ${title} (koncept ${currentDraftNum})`;
       loadDraft(defaultCompanyId);
     } else {
-            const urlDraft = new URLSearchParams(window.location.search).get("draft");
-      if (urlDraft) {
-          currentDraftNum = urlDraft;
-      } else {
-          const lastKey = localStorage.getItem("last_draft_num");
-          const candidate = lastKey || Date.now().toString().slice(-4);
-          currentDraftNum = candidate;
-          localStorage.setItem("last_draft_num", candidate);
-      }
       if (typeParam === "ZP") docType = "ZP";
       else if (typeParam === "PP") docType = "PP";
+      currentDraftNum = allocateDraftNumber(docType);
       let title = docType === "ZP" ? "Zálohová faktúra" : docType === "PP" ? "Faktúra" : "Cenová ponuka";
       document.getElementById("pageTitle").textContent = `Nová ${title}`;
       addRow(); addRow(); addRow();
@@ -329,6 +347,7 @@ function initEditor(idParam, draftParam, fromParam, defaultCompanyId, fromZpPara
       }
       updatePreviewsFromData();
       if (typeof setDefaultDates === "function" && defaultCompanyId) setDefaultDates(defaultCompanyId, docType);
+      saveDraft();
     }
   }
   const selectedCompanyId = document.getElementById("companySelect").value || defaultCompanyId;

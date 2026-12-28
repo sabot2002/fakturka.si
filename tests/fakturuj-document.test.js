@@ -6,6 +6,7 @@ const {
   checkRemoteDocuments,
   fetchRemoteUbl,
   getRemoteCollection,
+  sendRemoteInvoiceToPeppol,
 } = require("../fakturujDocument");
 
 const apiConfig = { url: "https://api.fakturuj.si/api/v2/", key: "test-key" };
@@ -187,4 +188,107 @@ test("does not hide non-404 Peppol API failures with a generic XML fallback", as
     /unauthorized/,
   );
   assert.equal(requestCount, 1);
+});
+
+test("holds Peppol until customer send, then submits once with an idempotency key", async () => {
+  const calls = [];
+  const result = await sendRemoteInvoiceToPeppol(
+    { id: "local-1", docType: "PP", remoteId: "invoice-1", number: "PP26001" },
+    { ...apiConfig, fakturujCompanyId: "remote-company-1" },
+    {
+      async get(url, options) {
+        calls.push({ method: "GET", url, options });
+        if (url.endsWith("/peppol")) {
+          return { data: { success: true, data: { transmitted: false, peppol: null } } };
+        }
+        return {
+          data: {
+            success: true,
+            data: {
+              enabled: true,
+              registered: true,
+              status: "active",
+              sendingVerified: true,
+              sendingEnabled: true,
+              sendingPausedAt: null,
+            },
+          },
+        };
+      },
+      async post(url, body, options) {
+        calls.push({ method: "POST", url, body, options });
+        return {
+          data: {
+            success: true,
+            status: "sent",
+            peppol: { status: "sent", fsReport: { state: "pending" } },
+          },
+        };
+      },
+    },
+  );
+
+  assert.equal(calls[0].url, "https://api.fakturuj.si/api/v2/invoices/invoice-1/peppol");
+  assert.equal(calls[1].url, "https://api.fakturuj.si/api/v2/e-invoice/status");
+  assert.deepEqual(calls[1].options.params, { companyId: "remote-company-1" });
+  assert.equal(calls[2].method, "POST");
+  assert.equal(calls[2].body, null);
+  assert.match(calls[2].options.headers["Idempotency-Key"], /^peppol-send-/);
+  assert.equal(result.status, "sent");
+  assert.equal(result.fsReport.state, "pending");
+  assert.equal(result.alreadyProcessed, false);
+});
+
+test("does not send Peppol if the company is not active and verified", async () => {
+  const calls = [];
+  const result = await sendRemoteInvoiceToPeppol(
+    { id: "local-2", docType: "VF", remoteId: "invoice-2" },
+    { ...apiConfig, fakturujCompanyId: "remote-company-1" },
+    {
+      async get(url) {
+        calls.push(url);
+        if (url.endsWith("/peppol")) {
+          return { data: { data: { transmitted: false, peppol: null } } };
+        }
+        return { data: { data: { enabled: true, registered: true, status: "pending_verification" } } };
+      },
+      async post() {
+        assert.fail("Peppol must not be sent before company verification");
+      },
+    },
+  );
+
+  assert.equal(result.status, "not-configured");
+  assert.equal(result.statusReason, "company_not_ready");
+  assert.equal(calls.length, 2);
+});
+
+test("does not submit a duplicate Peppol invoice that is already pending", async () => {
+  let postCalled = false;
+  const result = await sendRemoteInvoiceToPeppol(
+    { id: "local-3", docType: "PP", remoteId: "invoice-3" },
+    { ...apiConfig, fakturujCompanyId: "remote-company-1" },
+    {
+      async get(url) {
+        if (url.endsWith("/peppol")) {
+          return {
+            data: {
+              data: {
+                transmitted: false,
+                peppol: { status: "pending", fsReport: { state: "pending" } },
+              },
+            },
+          };
+        }
+        assert.fail("Company readiness should not be checked for an existing submission");
+      },
+      async post() {
+        postCalled = true;
+      },
+    },
+  );
+
+  assert.equal(postCalled, false);
+  assert.equal(result.status, "pending");
+  assert.equal(result.alreadyProcessed, true);
 });

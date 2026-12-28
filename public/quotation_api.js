@@ -769,6 +769,7 @@ function loadDraft(defaultCompanyId = "") {
       if (typeof filterClientsForCompany === "function") filterClientsForCompany(defaultCompanyId);
     }
     updatePreviewsFromData();
+    saveDraft();
     return;
   }
   const draft = JSON.parse(draftStr);
@@ -854,19 +855,40 @@ function saveDraft() {
   });
   const draft = { companyId, clientId, issueDate, deliveryDate, validUntil, items, showFinalRecipient, remoteStatus };
 
-  let prefix = "draft_cp_";
-  let nextCounterKey = "next_draft_num";
-  if (docType === "ZP") { prefix = "draft_zp_"; nextCounterKey = "next_draft_zp"; }
-  else if (docType === "PP" || docType === "VF") { prefix = "draft_pp_"; nextCounterKey = "next_draft_pp"; }
+  const { prefix, counterKey: nextCounterKey } = getDraftSeries(docType);
 
-  localStorage.setItem(prefix + currentDraftNum, JSON.stringify(draft));
+  try {
+    localStorage.setItem(prefix + currentDraftNum, JSON.stringify(draft));
+  } catch (error) {
+    console.error(`Nepodarilo sa uložiť rozpracovaný doklad ${currentDraftNum}.`, error);
+    const msg = document.getElementById("autosaveMsg");
+    if (msg) {
+      msg.textContent = "Koncept sa neuložil";
+      msg.style.color = "#dc3545";
+      msg.style.display = "inline";
+      msg.title = "Prehliadač nedokázal uložiť koncept do lokálneho úložiska.";
+    }
+    return;
+  }
 
   let nextNum = parseInt(localStorage.getItem(nextCounterKey) || "1");
   if (isNaN(nextNum)) nextNum = 1;
-  if (parseInt(currentDraftNum) >= nextNum) localStorage.setItem(nextCounterKey, parseInt(currentDraftNum) + 1);
+  if (parseInt(currentDraftNum) >= nextNum) {
+    try {
+      localStorage.setItem(nextCounterKey, parseInt(currentDraftNum) + 1);
+    } catch (error) {
+      console.warn("Koncept sa uložil, ale číselník konceptov sa nepodarilo aktualizovať.", error);
+    }
+  }
 
   const msg = document.getElementById("autosaveMsg");
-  if (msg) { msg.style.display = "inline"; setTimeout(() => (msg.style.display = "none"), 2000); }
+  if (msg) {
+    msg.textContent = "Uložené";
+    msg.style.color = "";
+    msg.title = "";
+    msg.style.display = "inline";
+    setTimeout(() => (msg.style.display = "none"), 2000);
+  }
   if (typeof renderGlobalDrafts === "function") renderGlobalDrafts();
 }
 
@@ -905,7 +927,9 @@ async function saveQuotation(isCopy = false) {
   });
   if (items.length === 0) { alert("Pridajte aspoň jednu položku."); return; }
 
-  const cSnapshot = allCompanies.find((c) => String(c.id) === String(companyId));
+  const cSnapshot = getDocumentCompanySnapshot(
+    allCompanies.find((c) => String(c.id) === String(companyId)),
+  );
   const clSnapshot = allClients.find((c) => String(c.id) === String(clientId));
   const remoteStatusSelect = document.getElementById("remoteStatusSelect");
   const remoteStatus = docType === "DP"
@@ -1020,7 +1044,9 @@ async function createAdvanceInvoice() {
 
   const companyId = document.getElementById("companySelect").value;
   const clientId = document.getElementById("clientSelect").value;
-  const cSnapshot = allCompanies.find((c) => String(c.id) === String(companyId));
+  const cSnapshot = getDocumentCompanySnapshot(
+    allCompanies.find((c) => String(c.id) === String(companyId)),
+  );
   const clSnapshot = allClients.find((c) => String(c.id) === String(clientId));
 
   const items = collectEditorItems();
@@ -1065,7 +1091,9 @@ async function createAdvanceInvoice() {
 async function createInvoiceFromCP() {
   const companyId = document.getElementById("companySelect").value;
   const clientId = document.getElementById("clientSelect").value;
-  const cSnapshot = allCompanies.find((c) => String(c.id) === String(companyId));
+  const cSnapshot = getDocumentCompanySnapshot(
+    allCompanies.find((c) => String(c.id) === String(companyId)),
+  );
   const clSnapshot = allClients.find((c) => String(c.id) === String(clientId));
 
   const items = collectEditorItems();
@@ -1098,7 +1126,9 @@ async function createInvoiceFromCP() {
 async function createSettlementInvoice() {
   const companyId = document.getElementById("companySelect").value;
   const clientId = document.getElementById("clientSelect").value;
-  const cSnapshot = allCompanies.find((c) => String(c.id) === String(companyId));
+  const cSnapshot = getDocumentCompanySnapshot(
+    allCompanies.find((c) => String(c.id) === String(companyId)),
+  );
   const clSnapshot = allClients.find((c) => String(c.id) === String(clientId));
 
   const items = collectEditorItems();
@@ -1271,6 +1301,29 @@ async function updateRemoteStatus(newState, options = {}) {
     }
 }
 
+async function markDocumentSentToCustomerLocally() {
+    try {
+        const response = await fetch(
+            `/api/documents/${encodeURIComponent(currentSavedId)}/mark-sent-to-customer`,
+            { method: "POST" },
+        );
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+            alert("Chyba pri zmene stavu: " + (data.error || "Server neodpovedal úspešne."));
+            return false;
+        }
+        window.currentDocumentEmailSentAt = true;
+        if (window.currentDocumentWorkflow) {
+            window.currentDocumentWorkflow.emailSentAt = data.emailSentAt;
+            window.currentDocumentWorkflow.customerDeliveryMethod = "manual";
+        }
+        return true;
+    } catch (error) {
+        alert("Chyba pri komunikácii so serverom.");
+        return false;
+    }
+}
+
 async function updateQuotationStatus(select) {
     if (!currentSavedId) {
         saveDraft();
@@ -1285,6 +1338,18 @@ async function updateQuotationStatus(select) {
     const wasDisabled = select.disabled;
     select.disabled = true;
     if (saveButton) saveButton.disabled = true;
+
+    if (newState === "SENT") {
+        if (await markDocumentSentToCustomerLocally()) {
+            window.location.reload();
+            return;
+        }
+        select.value = previousState;
+        select.disabled = wasDisabled;
+        if (saveButton) saveButton.disabled = false;
+        updateCpStatusVisuals();
+        return;
+    }
 
     if (await updateRemoteStatus(newState)) {
         select.dataset.currentState = newState;
@@ -1354,6 +1419,17 @@ async function saveInvoiceStatus() {
     const newState = select.value;
     if (newState === previousState) {
         saveButton.style.display = "none";
+        return;
+    }
+    if (newState === "SENT") {
+        saveButton.disabled = true;
+        saveButton.textContent = "Ukladám...";
+        if (await markDocumentSentToCustomerLocally()) {
+            window.location.reload();
+            return;
+        }
+        select.value = previousState;
+        updateInvoiceStatus(previousState, select);
         return;
     }
     if (["PP", "VF"].includes(docType) && newState === "CANCELED" && previousState !== "CREATED") {

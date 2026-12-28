@@ -171,7 +171,7 @@ async function refreshGlobalCompanySwitcher(select) {
   }
 }
 
-async function renderGlobalDrafts() {
+function renderGlobalDrafts() {
   const navLinks = document.querySelector(".top-nav-links") || document.getElementById("topNavLinks");
   if (!navLinks) return;
 
@@ -183,31 +183,67 @@ async function renderGlobalDrafts() {
   );
   if (draftKeys.length === 0) return;
 
-  let itemsHtml = "";
-  draftKeys.sort().reverse().forEach((key) => {
-    try {
-      const draft = JSON.parse(localStorage.getItem(key));
-      const type = key.startsWith("draft_zp_") ? "ZP" : key.startsWith("draft_pp_") ? "PP" : "CP";
-      const num = key.split("_").pop();
-      const typeLabel = type === "CP" ? "CP" : type === "ZP" ? "ZP" : "FA";
-      const itemCount = (draft.items || []).filter(i => i.desc && i.desc.trim()).length;
-      const dateStr = draft.issueDate || "";
-      itemsHtml += `<a href="/quotation.html?draft=${num}&type=${type}">
-        <strong>${typeLabel} #${num}</strong>
-        <span style="font-size:11px; color:#888; display:block;">${itemCount} položiek${dateStr ? " · " + dateStr : ""}</span>
-      </a>`;
-    } catch (e) { /* poškodený draft preskočíme */ }
-  });
-
-  if (!itemsHtml) return;
-
   const container = document.createElement("div");
   container.id = "globalDraftsMenu";
   container.className = "nav-dropdown";
-  container.innerHTML = `
-    <span class="nav-dropdown-btn">📝 Rozpracované (${draftKeys.length}) ▼</span>
-    <div class="nav-dropdown-content">${itemsHtml}</div>
-  `;
+  const menuButton = document.createElement("span");
+  menuButton.className = "nav-dropdown-btn";
+  menuButton.textContent = `📝 Rozpracované (${draftKeys.length}) ▼`;
+  const content = document.createElement("div");
+  content.className = "nav-dropdown-content";
+
+  draftKeys.sort().reverse().forEach((key) => {
+    const type = key.startsWith("draft_zp_") ? "ZP" : key.startsWith("draft_pp_") ? "PP" : "CP";
+    const prefix = type === "ZP" ? "draft_zp_" : type === "PP" ? "draft_pp_" : "draft_cp_";
+    const num = key.slice(prefix.length);
+    let draft = {};
+    try {
+      const savedDraft = JSON.parse(localStorage.getItem(key));
+      if (savedDraft && typeof savedDraft === "object" && !Array.isArray(savedDraft)) draft = savedDraft;
+      else throw new TypeError("Obsah konceptu nemá správny formát.");
+    } catch (error) {
+      console.error(`Nepodarilo sa načítať rozpracovaný doklad ${key}.`, error);
+    }
+
+    const item = document.createElement("div");
+    item.className = "draft-menu-item";
+    const link = document.createElement("a");
+    link.href = `/quotation.html?${new URLSearchParams({ draft: num, type })}`;
+    const typeLabel = type === "CP" ? "CP" : type === "ZP" ? "ZP" : "FA";
+    const title = document.createElement("strong");
+    title.textContent = `${typeLabel} #${num}`;
+    const details = document.createElement("span");
+    details.className = "draft-menu-details";
+    const itemCount = Array.isArray(draft.items)
+      ? draft.items.filter((entry) => typeof entry?.desc === "string" && entry.desc.trim()).length
+      : 0;
+    details.textContent = `${itemCount} položiek${draft.issueDate ? ` · ${draft.issueDate}` : ""}`;
+    link.append(title, details);
+
+    const deleteButton = document.createElement("button");
+    deleteButton.type = "button";
+    deleteButton.className = "draft-delete-button";
+    deleteButton.textContent = "×";
+    deleteButton.title = `Vymazať rozpracovaný doklad ${typeLabel} #${num}`;
+    deleteButton.setAttribute("aria-label", deleteButton.title);
+    deleteButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!window.confirm(`Naozaj chcete vymazať rozpracovaný doklad ${typeLabel} #${num}?`)) return;
+      try {
+        localStorage.removeItem(key);
+        renderGlobalDrafts();
+      } catch (error) {
+        console.error(`Nepodarilo sa vymazať rozpracovaný doklad ${key}.`, error);
+        window.alert("Rozpracovaný doklad sa nepodarilo vymazať.");
+      }
+    });
+
+    item.append(link, deleteButton);
+    content.appendChild(item);
+  });
+
+  container.append(menuButton, content);
   const userMenu = document.getElementById("userMenuContainer");
   const userMenuEntry = userMenu?.parentElement;
   if (userMenuEntry?.parentElement === navLinks) {

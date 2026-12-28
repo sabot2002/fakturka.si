@@ -48,7 +48,9 @@ const {
   fetchRemoteUbl,
   getRemoteCollection,
   getRemoteDocumentType,
+  sendRemoteInvoiceToPeppol,
 } = require("./fakturujDocument");
+const { buildFakturujDocumentCreateIdempotencyKey } = require("./fakturujIdempotency");
 const {
   buildAdvancePaymentRequest,
   parseAdvancePaymentResponse,
@@ -3873,6 +3875,7 @@ app.post("/api/documents/:id/mark-sent-to-customer", async (req, res) => {
         error: "Najskôr synchronizujte doklad s Fakturuj.si a až potom ho označte ako odoslaný zákazníkovi.",
       });
     }
+    // Odoslanie zákazníkovi je lokálny stav aplikácie a zámerne sa nesynchronizuje do Fakturuj.si.
     const sentAt = doc.emailSentAt || new Date().toISOString();
     if (!doc.emailSentAt) {
       if (databaseDocument) {
@@ -4719,8 +4722,6 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
       note: doc.note || "", clientId: remoteClientId
     };
     
-    if (cSet.noPeppolSend === true) payload.peppolHoldAutoSend = true;
-
     let endpoint = "/invoices";
     if (dType === "CP") {
         endpoint = "/quotations";
@@ -4741,9 +4742,21 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
     } else {
         payload.invoiceNumber = doc.number;
     }
+    if (["PP", "VF"].includes(dType)) {
+      payload.peppolHoldAutoSend = true;
+    }
 
     const requestHeaders = databaseDocument
-      ? { ...headers, "Idempotency-Key": `quotation-${doc.companyId}-${doc.number}` }
+      ? {
+          ...headers,
+          "Idempotency-Key": buildFakturujDocumentCreateIdempotencyKey({
+            documentId: databaseDocument.id,
+            localCompanyId: doc.companyId,
+            remoteCompanyId: apiConfig.fakturujCompanyId,
+            endpoint,
+            payload,
+          }),
+        }
       : headers;
     const response = await axios.post(`${baseUrl}${endpoint}`, payload, { headers: requestHeaders });
     const data = response.data;
@@ -4760,6 +4773,14 @@ app.post("/api/push-to-fakturuj/:id", async (req, res) => {
       if (dType === "CP") await documentStore.updateRemoteStatus(req.params.id, "CREATED");
     } else {
       fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build({ document: doc }));
+    }
+    if (["PP", "VF"].includes(dType)) {
+      doc.peppolStatus = "held";
+      if (databaseDocument) {
+        await documentStore.setPeppolDelivery(req.params.id, { peppolStatus: "held" });
+      } else {
+        fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build({ document: doc }));
+      }
     }
 
     if (returnedNumberMismatch) {
@@ -4898,7 +4919,7 @@ app.post("/api/send-email/:id", upload.array('attachments'), async (req, res) =>
     }
     const xmlRequested = docType !== "CP" && (isXmlRetry
       || req.body.includeXml === "true"
-      || (docType === "PP" && Boolean(apiConfig && doc.remoteId))
+      || (["PP", "VF"].includes(docType) && Boolean(apiConfig && doc.remoteId))
       || doc.xmlDeliveryStatus === "pending");
     const cSet = runtimeSettings.perCompany?.[doc.companyId] || {};
     const sendFromAccountant = isAccountantSender(req.body.sendFromAccountant);
@@ -4916,6 +4937,9 @@ app.post("/api/send-email/:id", upload.array('attachments'), async (req, res) =>
         });
     }
     const { host: smtpHost, port: smtpPort, user: smtpUser, pass: smtpPass, from: smtpFrom } = smtpSettings;
+    const requireInvoiceAttachments = !isXmlRetry
+      && ["PP", "VF"].includes(docType)
+      && Boolean(apiConfig && doc.remoteId);
 
     const transporter = nodemailer.createTransport({
         host: smtpHost, port: parseInt(smtpPort), secure: parseInt(smtpPort) === 465,
@@ -4924,7 +4948,7 @@ app.post("/api/send-email/:id", upload.array('attachments'), async (req, res) =>
 
     // 1. Vygenerujeme naše PDF, len ak je zaškrtnuté
     let pdfBuffer;
-    if (!isXmlRetry && req.body.includePdf === 'true') {
+    if (!isXmlRetry && (req.body.includePdf === 'true' || requireInvoiceAttachments)) {
         try {
             pdfBuffer = await renderDocumentPdf(req.params.id, doc.companyId, req.headers.cookie);
             documentArchive.archive({
@@ -4980,6 +5004,11 @@ app.post("/api/send-email/:id", upload.array('attachments'), async (req, res) =>
         error: warnings[0] || "XML zatiaľ nie je dostupné. Skúste odoslanie neskôr.",
       });
     }
+    if (requireInvoiceAttachments && (!pdfBuffer || !xmlAttached)) {
+      return res.status(502).json({
+        error: "Faktúru PP/VF sa nepodarilo pripraviť s PDF aj XML. E-mail ani Peppol neboli odoslané; skúste to neskôr.",
+      });
+    }
 
     // Pridáme vlastné prílohy od používateľa
     if (!isXmlRetry && req.files) {
@@ -5012,11 +5041,92 @@ app.post("/api/send-email/:id", upload.array('attachments'), async (req, res) =>
       delivery.xmlDeliveryRecipient = recipients.join(", ");
       if (xmlAttached) delivery.xmlSentAt = sentAt;
     }
+    // The local "Odoslaná zákazníkovi" status is not synchronized to Fakturuj.si.
     if (databaseDocument) {
-      await documentStore.setEmailDelivery(req.params.id, delivery);
+      const updated = await documentStore.setEmailDelivery(req.params.id, delivery);
+      if (!updated) throw new Error("E-mail bol odoslaný, ale jeho stav sa nepodarilo uložiť.");
     } else {
       Object.assign(doc, delivery);
       fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build({ document: doc }));
+    }
+
+    let peppolDelivery = null;
+    if (!isXmlRetry && ["PP", "VF"].includes(docType) && doc.remoteId) {
+      if (cSet.noPeppolSend === true) {
+        peppolDelivery = {
+          status: "held",
+          fsReport: null,
+          statusReason: "admin_disabled",
+        };
+        warnings.push("E-mail bol odoslaný, ale odosielanie cez Peppol je pozastavené nastavením administrátora.");
+      } else if (companySettings.testMode !== false) {
+        peppolDelivery = {
+          status: doc.peppolStatus || "not-configured",
+          fsReport: null,
+          statusReason: "test_mode",
+        };
+        warnings.push("E-mail bol odoslaný; Peppol sa nespustil, pretože firma je v testovacom režime.");
+      } else if (!apiConfig) {
+        peppolDelivery = {
+          status: doc.peppolStatus || "not-configured",
+          fsReport: null,
+          statusReason: "api_not_configured",
+        };
+        warnings.push("E-mail bol odoslaný; Peppol sa nespustil, pretože pre firmu nie je dostupné API Fakturuj.si.");
+      } else {
+        try {
+          peppolDelivery = await sendRemoteInvoiceToPeppol(doc, apiConfig);
+          if (peppolDelivery.status === "not-configured") {
+            warnings.push("E-mail bol odoslaný; firma zatiaľ nemá aktívne a overené odosielanie e-faktúr cez Fakturuj.si.");
+          } else if (peppolDelivery.status === "undeliverable") {
+            warnings.push("Prístupový bod prevzal e-faktúru, ale zákazníkovi ju cez Peppol nedoručil; overte jeho registráciu.");
+          } else if (peppolDelivery.status === "rejected" || peppolDelivery.status === "failed") {
+            warnings.push(`E-mail bol odoslaný, ale odoslanie e-faktúry cez Peppol má stav ${peppolDelivery.status}.`);
+          }
+          doc.peppolStatus = peppolDelivery.status;
+        } catch (error) {
+          const errorCode = error.response?.data?.[0]?.key || error.response?.status;
+          peppolDelivery = {
+            status: "unknown",
+            fsReport: null,
+            statusReason: errorCode ? String(errorCode) : "request_failed",
+          };
+          doc.peppolStatus = "unknown";
+          console.error(`Peppol odoslanie dokladu ${doc.number} zlyhalo:`, error.message);
+          warnings.push("E-mail bol odoslaný, ale výsledok Peppol sa nepodarilo potvrdiť; overte ho vo Fakturuj.si a neposielajte doklad znova.");
+        }
+      }
+
+      if (peppolDelivery) {
+        const fsReport = peppolDelivery.fsReport || {};
+        const peppolMetadata = {
+          peppolStatus: peppolDelivery.status,
+          ...(fsReport.state ? { peppolFsReportState: fsReport.state } : {}),
+          ...(fsReport.reason ? { peppolFsReportReason: fsReport.reason } : {}),
+          ...(fsReport.c5ResponseCode ? { peppolFsReportCode: fsReport.c5ResponseCode } : {}),
+          ...(peppolDelivery.statusReason
+            ? { peppolStatusReason: peppolDelivery.statusReason }
+            : {}),
+          ...(peppolDelivery.sentAt ? { peppolSentAt: peppolDelivery.sentAt } : {}),
+          ...(peppolDelivery.deliveredAt
+            ? { peppolDeliveredAt: peppolDelivery.deliveredAt }
+            : {}),
+          ...(fsReport.reportedAt ? { peppolFsReportedAt: fsReport.reportedAt } : {}),
+        };
+        if (databaseDocument) {
+          const updated = await documentStore.setPeppolDelivery(req.params.id, peppolMetadata);
+          if (!updated) throw new Error("E-mail bol odoslaný, ale stav Peppol sa nepodarilo uložiť.");
+        } else {
+          Object.assign(doc, peppolMetadata);
+          fs.writeFileSync(filePath, new XMLBuilder({ format: true }).build({ document: doc }));
+        }
+        if (
+          peppolDelivery.transmitted
+          || ["pending", "sent", "delivered", "undeliverable"].includes(peppolDelivery.status)
+        ) {
+          scheduleDocumentArchive(doc, apiConfig);
+        }
+      }
     }
 
     res.json({
@@ -5025,6 +5135,10 @@ app.post("/api/send-email/:id", upload.array('attachments'), async (req, res) =>
       xmlDeliveryStatus: docType === "CP"
         ? null
         : delivery.xmlDeliveryStatus || doc.xmlDeliveryStatus || null,
+      peppolStatus: peppolDelivery?.status || doc.peppolStatus || null,
+      peppolFsReportState: peppolDelivery?.fsReport?.state || doc.peppolFsReportState || null,
+      peppolFsReportReason: peppolDelivery?.fsReport?.reason || doc.peppolFsReportReason || null,
+      peppolStatusReason: peppolDelivery?.statusReason || doc.peppolStatusReason || null,
     });
   } catch (err) {
     const authenticationFailed = err.code === "EAUTH" || Number(err.responseCode) === 535;

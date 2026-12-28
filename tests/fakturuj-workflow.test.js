@@ -143,6 +143,43 @@ test("does not claim that a customer email was sent when only the remote documen
   assert.equal(workflow.steps.find(({ id }) => id === "peppol").status, "unknown");
 });
 
+test("shows that invoice Peppol delivery is held until customer email and separates FS reporting", () => {
+  const held = getDocumentWorkflow({
+    docType: "PP",
+    companyId: "vertis",
+    remoteId: "invoice-1",
+    peppolStatus: "held",
+  }, liveSettings);
+  const heldStep = held.steps.find(({ id }) => id === "peppol");
+  assert.equal(heldStep.status, "held");
+  assert.match(heldStep.detail, /pozdržané do odoslania zákazníkovi/);
+
+  const failedToCheck = getDocumentWorkflow({
+    docType: "PP",
+    companyId: "vertis",
+    remoteId: "invoice-1",
+    peppolStatus: "unknown",
+    peppolStatusReason: "request_failed",
+    emailSentAt: "2026-12-08T10:00:00.000Z",
+  }, liveSettings);
+  assert.match(
+    failedToCheck.steps.find(({ id }) => id === "peppol").detail,
+    /Výsledok volania API sa nepodarilo potvrdiť/,
+  );
+
+  const reported = getDocumentWorkflow({
+    docType: "VF",
+    companyId: "vertis",
+    remoteId: "invoice-2",
+    peppolStatus: "delivered",
+    peppolFsReportState: "not_required",
+    peppolFsReportReason: "issuer_no_vat_id",
+  }, liveSettings);
+  const reportedStep = reported.steps.find(({ id }) => id === "peppol");
+  assert.equal(reportedStep.status, "delivered");
+  assert.match(reportedStep.detail, /Hlásenie Finančnej správy: not_required \(issuer_no_vat_id\)/);
+});
+
 test("distinguishes manual customer delivery and continues partial advance payments", () => {
   const manualDelivery = getDocumentWorkflow({
     docType: "PP",

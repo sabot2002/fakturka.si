@@ -1,4 +1,5 @@
 const axios = require("axios");
+const { buildFakturujPeppolSendIdempotencyKey } = require("./fakturujIdempotency");
 
 function getRemoteDocumentType(document) {
   return String(document.docType || "").toUpperCase()
@@ -88,10 +89,102 @@ async function fetchRemoteUbl(document, apiConfig, request = (...args) => axios.
   }
 }
 
+async function sendRemoteInvoiceToPeppol(document, apiConfig, request = axios) {
+  const documentType = getRemoteDocumentType(document);
+  const collection = getRemoteCollection(document);
+  if (!["PP", "FA", "VF"].includes(documentType) || collection !== "invoices") {
+    throw new Error("Cez Peppol možno odoslať iba synchronizovanú faktúru.");
+  }
+  if (!document.remoteId || !apiConfig.fakturujCompanyId) {
+    throw new Error("Pre odoslanie cez Peppol chýba synchronizovaný doklad alebo firma Fakturuj.si.");
+  }
+
+  const baseUrl = apiConfig.url.replace(/\/$/, "");
+  const documentUrl = `${baseUrl}/invoices/${encodeURIComponent(document.remoteId)}`;
+  const config = {
+    headers: { Authorization: `Bearer ${apiConfig.key}` },
+    timeout: 30000,
+  };
+  const currentResponse = await request.get(`${documentUrl}/peppol`, config);
+  const current = currentResponse.data?.data || {};
+  const currentPeppol = current.peppol;
+  if (currentPeppol?.status) {
+    return {
+      status: currentPeppol.status,
+      fsReport: currentPeppol.fsReport || null,
+      statusReason: currentPeppol.statusReason || null,
+      sentAt: currentPeppol.sentAt || null,
+      deliveredAt: currentPeppol.deliveredAt || null,
+      transmitted: current.transmitted === true,
+      alreadyProcessed: true,
+    };
+  }
+  if (current.transmitted === true) {
+    return {
+      status: "unknown",
+      fsReport: null,
+      statusReason: null,
+      transmitted: true,
+      alreadyProcessed: true,
+    };
+  }
+
+  const companyResponse = await request.get(`${baseUrl}/e-invoice/status`, {
+    ...config,
+    params: { companyId: apiConfig.fakturujCompanyId },
+  });
+  const company = companyResponse.data?.data;
+  if (!company) {
+    throw new Error("Fakturuj.si nevrátil stav e-faktúry firmy.");
+  }
+  const sendingPaused = company.sendingPausedAt !== null
+    && company.sendingPausedAt !== undefined;
+  if (
+    company.enabled !== true
+    || company.registered !== true
+    || company.status !== "active"
+    || company.sendingVerified !== true
+    || company.sendingEnabled !== true
+    || sendingPaused
+  ) {
+    return {
+      status: "not-configured",
+      fsReport: null,
+      statusReason: "company_not_ready",
+      transmitted: false,
+      alreadyProcessed: false,
+    };
+  }
+
+  const response = await request.post(`${documentUrl}/peppol`, null, {
+    ...config,
+    headers: {
+      ...config.headers,
+      "Idempotency-Key": buildFakturujPeppolSendIdempotencyKey({
+        documentId: document.id || document.number || document.remoteId,
+        remoteCompanyId: apiConfig.fakturujCompanyId,
+        remoteInvoiceId: document.remoteId,
+      }),
+    },
+  });
+  const result = response.data || {};
+  const peppol = result.peppol || result.data?.peppol || {};
+  return {
+    status: result.status || peppol.status || "unknown",
+    fsReport: peppol.fsReport || null,
+    statusReason: peppol.statusReason || null,
+    sentAt: peppol.sentAt || null,
+    deliveredAt: peppol.deliveredAt || null,
+    transmitted: result.transmitted === true,
+    alreadyProcessed: false,
+  };
+}
+
 module.exports = {
   checkRemoteDocument,
   checkRemoteDocuments,
   fetchRemoteUbl,
   getRemoteCollection,
   getRemoteDocumentType,
+  sendRemoteInvoiceToPeppol,
 };

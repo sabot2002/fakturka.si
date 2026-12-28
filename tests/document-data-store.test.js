@@ -4,6 +4,7 @@ const {
   buildDocumentMetadata,
   mapItemRow,
   parseGroupedItems,
+  saveDocumentSnapshots,
   toIsoString,
 } = require("../documentDataStore");
 const { parseImageDataUri } = require("../mediaAssetStore");
@@ -28,6 +29,29 @@ test("stores only document extensions in metadata", () => {
     customFlag: true,
     summary: { advanceRequested: "5.00 €" },
   });
+});
+
+test("persists issuer contact details in document snapshots", async () => {
+  const queries = [];
+  const connection = {
+    async execute(sql, values) {
+      queries.push({ sql, values });
+      return [[], []];
+    },
+  };
+  await saveDocumentSnapshots(connection, "document-1", {
+    contactPerson: "Anna",
+    contactEmail: "anna@example.test",
+    contactPhone: "+421900000000",
+  }, {});
+
+  const insert = queries.find(({ sql }) => sql.includes("INSERT INTO document_company_snapshots"));
+  const columns = insert.sql.match(/document_company_snapshots \(([^)]+)\)/)[1]
+    .split(", ");
+  const saved = Object.fromEntries(columns.map((column, index) => [column, insert.values[index]]));
+  assert.equal(saved.contact_person, "Anna");
+  assert.equal(saved.contact_email, "anna@example.test");
+  assert.equal(saved.contact_phone, "+421900000000");
 });
 
 test("parses grouped component data in legacy and current formats", () => {

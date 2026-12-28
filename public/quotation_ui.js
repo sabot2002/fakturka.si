@@ -16,6 +16,55 @@ function getEditorCompany() {
     || null;
 }
 
+function getDocumentCompanySnapshot(company = getEditorCompany()) {
+  if (!company) return null;
+  const userSettings = appSettings.users?.[currentUserSession?.key] || {};
+  const companySettings = appSettings.perCompany?.[String(company.id)] || {};
+  return {
+    ...company,
+    contactPerson: company.contactPerson
+      || userSettings.contactPerson
+      || userSettings.name
+      || currentUserSession?.name
+      || "",
+    contactEmail: company.contactEmail
+      || company.email
+      || userSettings.email
+      || currentUserSession?.email
+      || companySettings.smtpFrom
+      || companySettings.smtpUser
+      || "",
+    contactPhone: company.contactPhone
+      || company.phone
+      || userSettings.phone
+      || currentUserSession?.phone
+      || "",
+  };
+}
+
+function formatPartyDetails(party, isCompany = false) {
+  if (!party) return "";
+  const company = isCompany ? getDocumentCompanySnapshot(party) : party;
+  const address = [
+    company.address,
+    [company.zip, company.city].filter(Boolean).join(" "),
+    company.country,
+  ].filter(Boolean).join(", ");
+  const details = [
+    `IČO: ${company.ico || "-"}`,
+    `DIČ: ${company.dic || "-"}`,
+    `IČ DPH: ${company.icDph || "-"}`,
+    `Adresa: ${address || "-"}`,
+  ];
+  if (isCompany && company.contactPerson) details.push(`Kontakt: ${company.contactPerson}`);
+  details.push(`E-mail: ${isCompany ? company.contactEmail || "-" : company.email || "-"}`);
+  details.push(`Telefón: ${isCompany ? company.contactPhone || "-" : company.phone || "-"}`);
+  if (company.iban) details.push(`IBAN: ${company.iban}`);
+  if (company.swift) details.push(`SWIFT: ${company.swift}`);
+  if (company.bankConnection) details.push(`Banka: ${company.bankConnection}`);
+  return details.join("\n");
+}
+
 function getEditorVatStatus(company = getEditorCompany()) {
   return String(company?.vatPayerType || "").toUpperCase();
 }
@@ -141,7 +190,13 @@ function renderList(type, items) {
   items.forEach((item) => {
     const div = document.createElement("div");
     div.className = "list-item";
-    div.innerHTML = `<div class="list-item-name">${item.name}</div><div class="list-item-details">IČO: ${item.ico || "-"} | DIČ: ${item.dic || "-"}</div>`;
+    const name = document.createElement("div");
+    name.className = "list-item-name";
+    name.textContent = item.name || "";
+    const details = document.createElement("div");
+    details.className = "list-item-details";
+    details.textContent = formatPartyDetails(item, type === "company");
+    div.append(name, details);
     div.onclick = () => selectItem(type, item);
     container.appendChild(div);
   });
@@ -161,12 +216,12 @@ function selectItem(type, item) {
   if (type === "client") {
     document.getElementById("clientSelect").value = item.id;
     document.getElementById("previewClientName").textContent = item.name;
-    document.getElementById("previewClientDetails").textContent = `IČO: ${item.ico || "-"} | DIČ: ${item.dic || "-"}`;
+    document.getElementById("previewClientDetails").textContent = formatPartyDetails(item);
     closeModal("clientModal");
   } else {
     document.getElementById("companySelect").value = item.id;
     document.getElementById("previewCompanyName").textContent = item.name;
-    document.getElementById("previewCompanyDetails").textContent = `IČO: ${item.ico || "-"} | DIČ: ${item.dic || "-"}`;
+    document.getElementById("previewCompanyDetails").textContent = formatPartyDetails(item, true);
     closeModal("companyModal");
     if (typeof filterClientsForCompany === "function") filterClientsForCompany(item.id);
     if (!currentSavedId && typeof setDefaultDates === "function") setDefaultDates(item.id, docType);
@@ -179,23 +234,30 @@ function selectItem(type, item) {
 function updatePreviewsFromData() {
   const cId = document.getElementById("companySelect").value;
   const clId = document.getElementById("clientSelect").value;
-  const company = allCompanies.find((c) => String(c.id) === String(cId));
+  const company = getEditorCompany();
   applyVatProfileToEditor();
   if (company) {
     document.getElementById("previewCompanyName").textContent = company.name;
-    document.getElementById("previewCompanyDetails").textContent = `IČO: ${company.ico || "-"} | DIČ: ${company.dic || "-"}`;
+    document.getElementById("previewCompanyDetails").textContent = formatPartyDetails(company, true);
   } else {
     document.getElementById("previewCompanyName").textContent = "-- Nevybraná firma --";
-    document.getElementById("previewCompanyDetails").textContent = "IČO: - | DIČ: -";
+    document.getElementById("previewCompanyDetails").textContent = "";
   }
-  const client = allClients.find((c) => String(c.id) === String(clId));
+  const client = (String(currentClientSnapshot?.id) === String(clId) ? currentClientSnapshot : null)
+    || allClients.find((c) => String(c.id) === String(clId));
   if (client) {
     document.getElementById("previewClientName").textContent = client.name;
-    document.getElementById("previewClientDetails").textContent = `IČO: ${client.ico || "-"} | DIČ: ${client.dic || "-"}`;
+    document.getElementById("previewClientDetails").textContent = formatPartyDetails(client);
   } else {
     document.getElementById("previewClientName").textContent = "-- Nevybraný zákazník --";
-    document.getElementById("previewClientDetails").textContent = "IČO: - | DIČ: -";
+    document.getElementById("previewClientDetails").textContent = "";
   }
+}
+
+function returnToDocumentList() {
+  const tab = window.dashboardTabForDocumentType?.(docType) || "all";
+  window.location.href = `/dashboard.html?tab=${encodeURIComponent(tab)}`;
+  return false;
 }
 function toggleAll(source) { document.querySelectorAll(".select-item").forEach((cb) => { if (!cb.disabled) cb.checked = source.checked; }); }
 
@@ -217,6 +279,7 @@ function addRow() {
   `;
   tbody.appendChild(tr);
   applyVatProfileToEditor();
+  if (!currentSavedId) saveDraft();
 }
 function groupSelected() {
   const rows = document.querySelectorAll("#itemsBody tr");
@@ -627,26 +690,11 @@ function preparePrint(doPrint = true) {
     document.getElementById("p-bank-connection").textContent = company.bankConnection || "";
     document.getElementById("p-iban").textContent = company.iban || "";
 
-    let contactPerson = "", contactPhone = "", contactEmail = "";
-    if (currentUserSession && !currentUserSession.isAdmin) {
-      const uKey = currentUserSession.key;
-      const userSettings = appSettings.users ? appSettings.users[uKey] : null;
-      if (userSettings) {
-         contactPerson = userSettings.contactPerson || userSettings.name || currentUserSession.name;
-         contactPhone = userSettings.phone || currentUserSession.phone || "";
-         contactEmail = userSettings.email || currentUserSession.email || "";
-      } else {
-         contactPerson = currentUserSession.name || ""; contactPhone = currentUserSession.phone || ""; contactEmail = currentUserSession.email || "";
-      }
-    } else {
-      contactPerson = "Meno osoby";
-      contactPhone = "+421 ...";
-      contactEmail = "email@firma.sk";
-    }
+    const companyContact = getDocumentCompanySnapshot(company);
 
-    document.getElementById("p-contact-person").textContent = contactPerson;
-    document.getElementById("p-contact-phone").textContent = contactPhone;
-    document.getElementById("p-contact-email").textContent = contactEmail;
+    document.getElementById("p-contact-person").textContent = companyContact.contactPerson;
+    document.getElementById("p-contact-phone").textContent = companyContact.contactPhone;
+    document.getElementById("p-contact-email").textContent = companyContact.contactEmail;
 
     let paymentMethod = docType === "CP" ? (cSet.cpPaymentMethod || "Prevodom") : (cSet.faPaymentMethod || "Prevodom");
     document.getElementById("p-payment-method-cp").textContent = paymentMethod;
@@ -864,6 +912,7 @@ function renderDocumentWorkflow(documentData = window.currentDocumentWorkflow) {
         done: "Hotovo",
         pending: "Čaká na krok",
         waiting: "Čaká na udalosť",
+        held: "Pozdržané",
         blocked: "Zablokované",
         "not-required": "Nevyžaduje sa",
         unknown: "Overiť",
@@ -944,6 +993,7 @@ function openEmailModal() {
     document.getElementById("sendEmailConfirmBtn").textContent = "Odoslať e-mail zákazníkovi";
     document.getElementById("attachPdf").disabled = false;
     document.getElementById("attachXml").disabled = false;
+    document.querySelector('label[for="attachPdf"]').textContent = "PDF (z aplikácie)";
     document.getElementById("emailCustomAttachments").disabled = false;
     const companySettings = appSettings.perCompany?.[String(companyId)] || {};
     const hasAccountantSmtp = Boolean(
@@ -966,11 +1016,28 @@ function openEmailModal() {
     const usesFakturujApi = companyUsesFakturujApi(document.getElementById("companySelect").value);
     const hasXmlAttachment = docType === "DDP"
       || (docType !== "CP" && usesFakturujApi && Boolean(window.currentDocumentRemoteId));
+    const requireInvoiceAttachments = ["PP", "VF"].includes(docType)
+      && usesFakturujApi
+      && Boolean(window.currentDocumentRemoteId);
     document.getElementById("attachXml").checked = hasXmlAttachment;
     document.getElementById("emailXmlAttachmentRow").style.display = hasXmlAttachment ? "flex" : "none";
+    document.getElementById("emailXmlAttachmentHelp").style.display = hasXmlAttachment ? "block" : "none";
     document.querySelector('label[for="attachXml"]').textContent = docType === "DDP"
       ? "UBL XML (lokálny daňový doklad)"
-      : "UBL/XML z Fakturuj.si (príloha e-mailu)";
+      : requireInvoiceAttachments
+        ? "XML z Fakturuj.si (povinná príloha)"
+        : "UBL/XML z Fakturuj.si (príloha e-mailu)";
+    document.getElementById("emailXmlAttachmentHelp").textContent = docType === "DDP"
+      ? "XML sa generuje lokálne; odoslanie e-faktúry cez Peppol tým nie je potvrdené."
+      : requireInvoiceAttachments
+        ? "Pred Peppol odoslaním sa prikladá ISDOC XML; samotné Peppol UBL sa doručuje cez sieť až po úspešnom e-maile."
+        : "XML z Fakturuj.si sa prikladá k e-mailu zákazníkovi.";
+    if (requireInvoiceAttachments) {
+        document.getElementById("attachPdf").checked = true;
+        document.getElementById("attachPdf").disabled = true;
+        document.getElementById("attachXml").disabled = true;
+        document.querySelector('label[for="attachPdf"]').textContent = "PDF z aplikácie (povinná príloha)";
+    }
 
     // Zobrazenie základných príloh
     document.getElementById("emailAttachments").innerHTML = `<li>PDF (${getDisplayId(currentSavedId)}.pdf)</li>${hasXmlAttachment ? "<li>UBL XML</li>" : ""}`;
@@ -1068,6 +1135,16 @@ async function sendEmailFromModal() {
             if (window.currentDocumentWorkflow) {
                 window.currentDocumentWorkflow.emailSentAt = new Date().toISOString();
                 window.currentDocumentWorkflow.customerDeliveryMethod = "email";
+                if (data.peppolStatus) window.currentDocumentWorkflow.peppolStatus = data.peppolStatus;
+                if (data.peppolFsReportState) {
+                    window.currentDocumentWorkflow.peppolFsReportState = data.peppolFsReportState;
+                }
+                if (data.peppolFsReportReason) {
+                    window.currentDocumentWorkflow.peppolFsReportReason = data.peppolFsReportReason;
+                }
+                if (data.peppolStatusReason) {
+                    window.currentDocumentWorkflow.peppolStatusReason = data.peppolStatusReason;
+                }
             }
             if (data.xmlDeliveryStatus) {
                 window.currentDocumentXmlDeliveryStatus = data.xmlDeliveryStatus;
@@ -1075,35 +1152,21 @@ async function sendEmailFromModal() {
             }
             const statusSelect = docType === "CP"
               ? document.getElementById("remoteStatusSelect")
-              : docType === "ZP"
+              : ["ZP", "PP", "VF"].includes(docType)
                 ? document.getElementById("invoiceStatusSelect")
                 : null;
-            const canMarkSentAfterEmail = docType === "ZP"
-              || (docType === "CP" && window.currentDocumentRemoteId);
+            const canMarkSentAfterEmail = docType !== "CP" || Boolean(window.currentDocumentRemoteId);
             if (statusSelect && canMarkSentAfterEmail) {
                 const currentRemoteState = statusSelect.dataset.currentState || statusSelect.value;
                 if (currentRemoteState === "CREATED" && statusSelect.value === currentRemoteState) {
-                    if (await updateRemoteStatus("SENT")) {
-                        if (window.currentDocumentWorkflow) {
-                            window.currentDocumentWorkflow.remoteStatus = "SENT";
-                        }
-                        statusSelect.value = "SENT";
-                        statusSelect.dataset.currentState = "SENT";
-                        statusSelect.className = "status-select status-SENT";
-                        const saveStatusButton = docType === "ZP"
-                          ? document.getElementById("saveInvoiceStatusBtn")
-                          : null;
-                        if (saveStatusButton) {
-                            saveStatusButton.style.display = "none";
-                            saveStatusButton.disabled = true;
-                            saveStatusButton.classList.remove("next-step-attention");
-                        }
-                        if (docType === "ZP") {
-                            window.location.reload();
-                            return;
-                        }
-                    } else {
-                        statusSelect.value = currentRemoteState;
+                    statusSelect.value = "SENT";
+                    statusSelect.dataset.currentState = "SENT";
+                    statusSelect.className = "status-select status-SENT";
+                    const saveStatusButton = document.getElementById("saveInvoiceStatusBtn");
+                    if (saveStatusButton) {
+                        saveStatusButton.style.display = "none";
+                        saveStatusButton.disabled = true;
+                        saveStatusButton.classList.remove("next-step-attention");
                     }
                 }
             }

@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const {
   dashboardTabs,
+  dashboardTabForDocumentType,
   normalizeDashboardPreferences,
 } = require("../public/dashboardPreferences");
 
@@ -23,9 +24,18 @@ test("normalizes dashboard defaults and exposes every dashboard tab", () => {
     path.join(__dirname, "..", "public", "dashboard.html"),
     "utf8",
   );
+  const quotationHtml = fs.readFileSync(
+    path.join(__dirname, "..", "public", "quotation.html"),
+    "utf8",
+  );
   const renderedTabIds = [...dashboardHtml.matchAll(/data-dashboard-tab="([^"]+)"/g)]
     .map((match) => match[1]);
   assert.deepEqual(renderedTabIds, dashboardTabs.map((tab) => tab.id));
+  assert.ok(
+    quotationHtml.indexOf('<script src="/dashboardPreferences.js"></script>')
+      < quotationHtml.indexOf('<script src="/quotation_ui.js"></script>'),
+    "the editor must load the document-to-tab mapping before its return handler",
+  );
 });
 
 test("rejects inaccessible companies and unknown dashboard tabs", () => {
@@ -43,4 +53,14 @@ test("rejects inaccessible companies and unknown dashboard tabs", () => {
     ),
     (error) => error.status === 400,
   );
+});
+
+test("maps document types to their corresponding dashboard tabs", () => {
+  assert.equal(dashboardTabForDocumentType("CP"), "CP");
+  assert.equal(dashboardTabForDocumentType("ZP"), "ZP");
+  assert.equal(dashboardTabForDocumentType("PP"), "PP");
+  assert.equal(dashboardTabForDocumentType("VF"), "PP");
+  assert.equal(dashboardTabForDocumentType("DP"), "DP");
+  assert.equal(dashboardTabForDocumentType("DDP"), "DDP");
+  assert.equal(dashboardTabForDocumentType("unknown"), "all");
 });

@@ -151,12 +151,44 @@ const fakturujWorkflow = (() => {
 
     if (["PP", "VF", "DP"].includes(docType)) {
       const peppolStatus = String(document?.peppolStatus || "").toLowerCase();
-      const knownPeppolStatus = ["sent", "delivered", "failed", "pending"].includes(peppolStatus);
+      const knownPeppolStatus = [
+        "sent",
+        "delivered",
+        "failed",
+        "pending",
+        "held",
+        "not-configured",
+        "rejected",
+        "undeliverable",
+      ].includes(peppolStatus);
+      const fsReportState = String(document?.peppolFsReportState || "").toLowerCase();
+      const fsReportDetail = fsReportState
+        ? ` Hlásenie Finančnej správy: ${fsReportState}${
+          document?.peppolFsReportReason ? ` (${document.peppolFsReportReason})` : ""
+        }.`
+        : "";
+      const peppolDetails = {
+        sent: "Prístupový bod prevzal doklad; doručenie zákazníkovi ešte nie je potvrdené.",
+        delivered: "Prístupový bod zákazníka potvrdil doručenie.",
+        failed: "Odoslanie cez Peppol zlyhalo; e-mail mohol byť odoslaný.",
+        pending: "Odovzdanie cez Peppol alebo potvrdenie doručenia ešte prebieha.",
+        held: "Odoslanie cez Peppol je pozdržané do odoslania zákazníkovi.",
+        "not-configured": "Firma nemá aktívne a overené odosielanie e-faktúr cez Fakturuj.si.",
+        rejected: "Prístupový bod zákazníka e-faktúru odmietol; skontrolujte dôvod vo Fakturuj.si.",
+        undeliverable: "Zákazníkovi sa e-faktúra cez Peppol nedoručila; overte jeho registráciu.",
+      };
+      if (peppolStatus === "held" && document?.peppolStatusReason === "admin_disabled") {
+        peppolDetails.held = "Odosielanie cez Peppol je zablokované nastavením administrátora.";
+      }
       steps.push({
         id: "peppol",
         label: "E-faktúra / Peppol",
         status: knownPeppolStatus
-          ? peppolStatus
+          ? ["failed", "rejected", "undeliverable"].includes(peppolStatus)
+            ? "failed"
+            : ["not-configured"].includes(peppolStatus)
+              ? "unknown"
+              : peppolStatus
           : docType === "DP" && !hasRemoteDocument
             ? apiEnabled ? "blocked" : "unknown"
             : hasRemoteDocument
@@ -165,11 +197,13 @@ const fakturujWorkflow = (() => {
                 ? "pending"
                 : "unknown",
         detail: knownPeppolStatus
-          ? `Stav doručenia: ${peppolStatus}.`
+          ? `${peppolDetails[peppolStatus]}${fsReportDetail}`
           : docType === "DP" && !hasRemoteDocument
             ? "Samostatná synchronizácia dobropisu nie je dostupná; doručenie e-faktúry nie je potvrdené."
             : hasRemoteDocument
-              ? "Doručenie spravuje Fakturuj.si; potvrdený stav zatiaľ nie je dostupný v aplikácii."
+              ? document?.peppolStatus === "unknown" && document?.peppolStatusReason
+                ? `Výsledok volania API sa nepodarilo potvrdiť (${document.peppolStatusReason}); skontrolujte stav vo Fakturuj.si.`
+                : "Doručenie spravuje Fakturuj.si; potvrdený stav zatiaľ nie je dostupný v aplikácii."
               : apiEnabled && apiLive
                 ? "Stav e-faktúry bude možné overiť po synchronizácii."
                 : "Stav e-faktúry sa v aplikácii nedá sledovať; overte ho u digitálneho poštára.",
