@@ -192,6 +192,7 @@ function loadSavedDocument(id, asInvoice = false) {
           ? Number(doc.remainingAmount ?? Math.max(0, advanceRequestedAmount - Number(doc.paidTotal || 0)))
           : 0;
       }
+      updateDocumentReferenceFields();
 
       currentCompanySnapshot = doc.companySnapshot || null;
       currentClientSnapshot = doc.clientSnapshot || null;
@@ -222,7 +223,7 @@ function loadSavedDocument(id, asInvoice = false) {
         const isAdmin = (currentUserSession && currentUserSession.isAdmin)
           || Number(sessionStorage.getItem("adminUnlockedUntil")) > Date.now();
         const isRemoteZpSent = loadedDocType === "ZP" && Boolean(doc.remoteId) && rStatus === "SENT";
-        const isRemoteInvoiceIssued = ["PP", "VF"].includes(loadedDocType) && Boolean(doc.remoteId);
+        const isRemoteInvoiceIssued = ["PP", "VF", "DP"].includes(loadedDocType) && Boolean(doc.remoteId);
         const hasZpPayments = loadedDocType === "ZP" && (
           doc.remotePaymentsReceived === true
           || Number(doc.remotePaymentCount) > 0
@@ -248,7 +249,9 @@ function loadSavedDocument(id, asInvoice = false) {
 
         const lockWarning = document.getElementById("documentStateLockWarning");
         if (lockWarning && isRemoteInvoiceIssued) {
-          lockWarning.textContent = "Vyúčtovacia faktúra už bola vytvorená vo Fakturuj.si. Jej obsah je uzamknutý; oprava sa vystavuje samostatným opravným dokladom s odkazom na pôvodnú faktúru. Stav a úhrady môžete ďalej synchronizovať.";
+          lockWarning.textContent = loadedDocType === "DP"
+            ? "Dobropis už bol vytvorený vo Fakturuj.si. Jeho obsah je uzamknutý."
+            : "Vyúčtovacia faktúra už bola vytvorená vo Fakturuj.si. Jej obsah je uzamknutý; oprava sa vystavuje samostatným opravným dokladom s odkazom na pôvodnú faktúru. Stav a úhrady môžete ďalej synchronizovať.";
           lockWarning.style.display = "block";
         } else if (lockWarning && isRemoteZpSent) {
           if (doc.remotePaymentStatusVerified !== true) {
@@ -390,7 +393,7 @@ function loadSavedDocument(id, asInvoice = false) {
         const recordAdvancePaymentBtn = document.getElementById("recordAdvancePaymentBtn");
 
         const dType = loadedDocType;
-        if (dType === "PP" && !doc.remoteId) {
+        if (dType === "PP") {
           document.getElementById("createDpBtn").style.display = "inline-block";
         }
         if (dType === "CP") {
@@ -562,7 +565,7 @@ function loadSavedDocument(id, asInvoice = false) {
           });
         }
 
-        if (dType === "DDP" || (usesFakturujApi && (dType === "CP" || dType === "ZP" || dType === "PP" || dType === "VF"))) {
+        if (dType === "DDP" || (usesFakturujApi && (dType === "CP" || dType === "ZP" || dType === "PP" || dType === "VF" || dType === "DP"))) {
           document.getElementById("downloadUblBtn").style.display = "inline-block";
         } else {
           document.getElementById("downloadUblBtn").style.display = "none";
@@ -590,14 +593,34 @@ function loadSavedDocument(id, asInvoice = false) {
         const printDocumentBtn = document.getElementById("printDocumentBtn");
         if (isRemoteInvoiceIssued && printDocumentBtn) printDocumentBtn.disabled = false;
 
-        if (usesFakturujApi && (dType === "CP" || dType === "ZP" || dType === "PP" || dType === "VF" || dType === "DDP")) {
+        if (usesFakturujApi && (dType === "CP" || dType === "ZP" || dType === "PP" || dType === "VF" || dType === "DP" || dType === "DDP")) {
           const btnPush = document.getElementById("pushToFakturujBtn");
           const isAdmin = Number(sessionStorage.getItem("adminUnlockedUntil")) > Date.now()
             || (currentUserSession && currentUserSession.isAdmin);
+          const parentInvoice = dType === "DP"
+            ? allDocsForCheck.find((candidate) => (
+              `${candidate.companyId}_${candidate.number}` === String(doc.parentDocument || "")
+            ))
+            : null;
+          if (dType === "DP") {
+            doc.parentInvoiceRemoteId = parentInvoice?.remoteId || null;
+          }
           btnPush.style.display = "inline-block";
           if (dType === "DDP") {
             btnPush.style.display = "none";
             window.isDocumentAlreadySent = Boolean(doc.remoteId);
+          } else if (dType === "DP") {
+            window.isDocumentAlreadySent = Boolean(doc.remoteId);
+            btnPush.innerHTML = doc.remoteId
+              ? "✅ Dobropis je vytvorený vo Fakturuj.si"
+              : "🚀 Synchronizovať dobropis s Fakturuj.si";
+            btnPush.disabled = Boolean(doc.remoteId) || !doc.parentInvoiceRemoteId;
+            btnPush.style.opacity = btnPush.disabled ? "0.5" : "1";
+            btnPush.title = doc.remoteId
+              ? "Dobropis už bol vytvorený vo Fakturuj.si."
+              : doc.parentInvoiceRemoteId
+                ? "Vytvoriť dobropis vo Fakturuj.si podľa tohto lokálneho dokladu."
+                : "Najskôr synchronizujte pôvodnú faktúru s Fakturuj.si.";
           } else if (doc.remoteId && dType === "CP") {
               const changesPending = doc.remoteChangesPending === true
                 || doc.remoteChangesPending === "true";
@@ -689,6 +712,10 @@ function loadSavedDocument(id, asInvoice = false) {
       loadSklad(doc.companyId);
       document.getElementById("clientSelect").value = doc.clientId || "";
       document.getElementById("showFinalRecipient").checked = doc.showFinalRecipient === true || doc.showFinalRecipient === "true";
+      if (!asInvoice) {
+        document.getElementById("jobName").value = doc.jobName || "";
+        document.getElementById("pbsReportNumber").value = doc.pbsReportNumber || "";
+      }
       updatePreviewsFromData();
 
       if (doc.issueDate) document.getElementById("issueDate").value = doc.issueDate;
@@ -755,6 +782,7 @@ function loadSavedDocument(id, asInvoice = false) {
 }
 
 function loadDraft(defaultCompanyId = "") {
+  updateDocumentReferenceFields();
   let prefix = "draft_cp_";
   if (docType === "ZP") prefix = "draft_zp_";
   else if (docType === "PP" || docType === "VF") prefix = "draft_pp_";
@@ -784,6 +812,8 @@ function loadDraft(defaultCompanyId = "") {
   if (draft.issueDate) document.getElementById("issueDate").value = draft.issueDate;
   if (draft.deliveryDate) document.getElementById("deliveryDate").value = draft.deliveryDate;
   if (draft.validUntil) document.getElementById("validUntil").value = draft.validUntil;
+  document.getElementById("jobName").value = draft.jobName || "";
+  document.getElementById("pbsReportNumber").value = draft.pbsReportNumber || "";
   
   document.getElementById("showFinalRecipient").checked = draft.showFinalRecipient === true;
 
@@ -832,6 +862,8 @@ function saveDraft() {
   const deliveryDate = document.getElementById("deliveryDate").value;
   const validUntil = document.getElementById("validUntil").value;
   const showFinalRecipient = document.getElementById("showFinalRecipient").checked;
+  const jobName = document.getElementById("jobName").value;
+  const pbsReportNumber = document.getElementById("pbsReportNumber").value;
   
   const remoteStatusSelect = document.getElementById("remoteStatusSelect");
   const remoteStatus = docType === "DP"
@@ -853,7 +885,11 @@ function saveDraft() {
       originalItems: row.dataset.originalItems || null,
     });
   });
-  const draft = { companyId, clientId, issueDate, deliveryDate, validUntil, items, showFinalRecipient, remoteStatus };
+  const draft = {
+    companyId, clientId, issueDate, deliveryDate, validUntil, items, showFinalRecipient, remoteStatus,
+    jobName: docType === "CP" ? jobName : "",
+    pbsReportNumber: ["ZP", "PP", "VF"].includes(docType) ? pbsReportNumber : "",
+  };
 
   const { prefix, counterKey: nextCounterKey } = getDraftSeries(docType);
 
@@ -943,6 +979,10 @@ async function saveQuotation(isCopy = false) {
     companyId, clientId, hasGroupedItems,
     parentDocument: parentZpDocument || parentDpDocument || null,
     showFinalRecipient: document.getElementById("showFinalRecipient").checked,
+    jobName: docType === "CP" ? document.getElementById("jobName").value : undefined,
+    pbsReportNumber: ["ZP", "PP", "VF"].includes(docType)
+      ? document.getElementById("pbsReportNumber").value
+      : undefined,
     companySnapshot: cSnapshot,
     clientSnapshot: clSnapshot,
     items: { item: items },
@@ -1151,6 +1191,7 @@ async function createSettlementInvoice() {
     validUntil: getDefaultValidUntil(issueDateStr, companyId, "VF"),
     companyId, clientId,
     parentDocument: currentSavedId,
+    pbsReportNumber: document.getElementById("pbsReportNumber").value,
     companySnapshot: cSnapshot, clientSnapshot: clSnapshot,
     items: { item: items },
     summary: { 

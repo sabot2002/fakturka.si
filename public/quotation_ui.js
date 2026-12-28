@@ -610,6 +610,19 @@ function openModal(modalId) {
 }
 function closeModal(modalId) { document.getElementById(modalId).style.display = "none"; }
 
+function updateDocumentReferenceFields() {
+  const showJobName = docType === "CP";
+  const showPbsReportNumber = ["ZP", "PP", "VF"].includes(docType);
+  const row = document.getElementById("documentReferenceRow");
+  const jobNameGroup = document.getElementById("jobNameGroup");
+  const pbsReportNumberGroup = document.getElementById("pbsReportNumberGroup");
+  if (!row || !jobNameGroup || !pbsReportNumberGroup) return;
+
+  jobNameGroup.style.display = showJobName ? "" : "none";
+  pbsReportNumberGroup.style.display = showPbsReportNumber ? "" : "none";
+  row.style.display = showJobName || showPbsReportNumber ? "flex" : "none";
+}
+
 function preparePrint(doPrint = true) {
   document.getElementById("printDocumentBtn")?.classList.remove("next-step-attention");
   let docTitle = "Cenová ponuka:";
@@ -835,6 +848,10 @@ function preparePrint(doPrint = true) {
 
 async function pushToFakturuj() {
   if (!currentSavedId) { alert("Najprv musíte dokument uložiť."); return; }
+  if (docType === "DP" && window.isDocumentAlreadySent) {
+    alert("Dobropis už bol vytvorený vo Fakturuj.si. Ďalšie synchronizovanie by mohlo vytvoriť duplicitný doklad.");
+    return;
+  }
   if (docType === "CP" && window.isRemoteQuotationStateLocked) {
     alert("Cenová ponuka je schválená alebo už fakturovaná. Jej obsah ani zmeny už nemožno odoslať.");
     return;
@@ -1016,7 +1033,7 @@ function openEmailModal() {
     const usesFakturujApi = companyUsesFakturujApi(document.getElementById("companySelect").value);
     const hasXmlAttachment = docType === "DDP"
       || (docType !== "CP" && usesFakturujApi && Boolean(window.currentDocumentRemoteId));
-    const requireInvoiceAttachments = ["PP", "VF"].includes(docType)
+    const requireInvoiceAttachments = ["PP", "VF", "DP"].includes(docType)
       && usesFakturujApi
       && Boolean(window.currentDocumentRemoteId);
     document.getElementById("attachXml").checked = hasXmlAttachment;

@@ -236,6 +236,10 @@ test("company backup includes only company records and linked document rows", as
     fs.mkdirSync(path.join(dataDirectory, "expense-attachments", "firm-b"), { recursive: true });
     fs.writeFileSync(path.join(dataDirectory, "documents", "2025", "firm-a", "a.pdf"), "A");
     fs.writeFileSync(path.join(dataDirectory, "documents", "2025", "firm-b", "b.pdf"), "B");
+    fs.writeFileSync(
+      path.join(dataDirectory, "documents", "2025", "firm-a_CP-1.xml"),
+      "<document><companyId>firm-a</companyId><jobName>Rekonštrukcia</jobName><pbsReportNumber>PBS 26/019</pbsReportNumber></document>",
+    );
     fs.writeFileSync(path.join(dataDirectory, "expense-attachments", "firm-a", "receipt.pdf"), "A receipt");
     fs.writeFileSync(path.join(dataDirectory, "expense-attachments", "firm-b", "receipt.pdf"), "B receipt");
     fs.writeFileSync(path.join(dataDirectory, "counter.json"), JSON.stringify({
@@ -243,9 +247,23 @@ test("company backup includes only company records and linked document rows", as
       "firm-b": { PP: 8 },
     }));
 
+    const companyTables = {
+      ...testTables,
+      documents: [
+        { ...testTables.documents[0], metadata: JSON.stringify({ jobName: "Rekonštrukcia" }) },
+        testTables.documents[1],
+      ],
+    };
+    const companyColumns = {
+      ...testColumns,
+      documents: [
+        ...testColumns.documents,
+        { name: "metadata", type: "json" },
+      ],
+    };
     const archivePath = path.join(root, "company.tar.gz");
     await createBackupArchive({
-      pool: createMockPool(testTables, testColumns),
+      pool: createMockPool(companyTables, companyColumns),
       dataDirectory,
       outputPath: archivePath,
       encryptionKey: backupEncryptionKey,
@@ -260,6 +278,15 @@ test("company backup includes only company records and linked document rows", as
     assert.equal(manifest.scope, "COMPANY");
     assert.equal(database.documents.rows.length, 1);
     assert.equal(database.documents.rows[0].id, "doc-a");
+    assert.deepEqual(JSON.parse(database.documents.rows[0].metadata), { jobName: "Rekonštrukcia" });
+    const backedUpDocumentPath = path.join(
+      extractedDirectory,
+      "data",
+      "documents",
+      "2025",
+      "firm-a_CP-1.xml",
+    );
+    assert.match(fs.readFileSync(backedUpDocumentPath, "utf8"), /<pbsReportNumber>PBS 26\/019<\/pbsReportNumber>/);
     assert.deepEqual(database.document_items.rows.map((row) => row.document_id), ["doc-a"]);
     assert.deepEqual(database.clients, undefined);
     assert.deepEqual(
@@ -270,6 +297,7 @@ test("company backup includes only company records and linked document rows", as
       manifest.dataFiles.map((file) => file.path),
       [
         "data/counter.json",
+        "data/documents/2025/firm-a_CP-1.xml",
         "data/documents/2025/firm-a/a.pdf",
         "data/expense-attachments/firm-a/receipt.pdf",
       ],

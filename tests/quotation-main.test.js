@@ -38,6 +38,29 @@ test("quotation editor escapes untrusted HTML for use in markup attributes", () 
   );
 });
 
+test("shows the matching document reference field for each document type", () => {
+  const context = loadQuotationScripts();
+  const elements = Object.fromEntries([
+    "documentReferenceRow",
+    "jobNameGroup",
+    "pbsReportNumberGroup",
+  ].map((id) => [id, { style: {} }]));
+  context.document = { getElementById: (id) => elements[id] || null };
+
+  vm.runInContext('docType = "CP"; updateDocumentReferenceFields();', context);
+  assert.equal(elements.documentReferenceRow.style.display, "flex");
+  assert.equal(elements.jobNameGroup.style.display, "");
+  assert.equal(elements.pbsReportNumberGroup.style.display, "none");
+
+  vm.runInContext('docType = "VF"; updateDocumentReferenceFields();', context);
+  assert.equal(elements.documentReferenceRow.style.display, "flex");
+  assert.equal(elements.jobNameGroup.style.display, "none");
+  assert.equal(elements.pbsReportNumberGroup.style.display, "");
+
+  vm.runInContext('docType = "DP"; updateDocumentReferenceFields();', context);
+  assert.equal(elements.documentReferenceRow.style.display, "none");
+});
+
 test("allocates a new unique draft number for each document type", () => {
   const context = loadQuotationScripts();
   const storage = Object.assign(Object.create({
@@ -93,6 +116,8 @@ test("saves a new draft's selected parties, dates, and edited line items", () =>
     issueDate: { value: "2026-12-28" },
     deliveryDate: { value: "2026-12-28" },
     validUntil: { value: "2027-01-12" },
+    jobName: { value: "Rekonštrukcia podkrovia" },
+    pbsReportNumber: { value: "PBS 26/019" },
     showFinalRecipient: { checked: false },
     remoteStatusSelect: { value: "CREATED" },
     autosaveMsg: { style: {} },
@@ -114,6 +139,8 @@ test("saves a new draft's selected parties, dates, and edited line items", () =>
   assert.equal(draft.clientId, "client-1");
   assert.equal(draft.issueDate, "2026-12-28");
   assert.equal(draft.validUntil, "2027-01-12");
+  assert.equal(draft.jobName, "Rekonštrukcia podkrovia");
+  assert.equal(draft.pbsReportNumber, "");
   assert.equal(draft.items[0].desc, "Servis");
   assert.equal(draft.items[0].qty, "2");
   assert.equal(draft.items[0].price, "45");

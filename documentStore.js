@@ -285,6 +285,7 @@ async function list(year = "all") {
         displayNumber: doc.displayNumber,
         docType: doc.docType,
         type: doc.type,
+        jobName: doc.jobName || "",
         date: doc.issueDate,
         accountingYear: doc.accountingYear,
         createdAt: doc.date,

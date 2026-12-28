@@ -4,6 +4,12 @@ const path = require("node:path");
 
 const FILE_TYPES = [
   { mimeType: "application/pdf", extension: "pdf", matches: (buffer) => buffer.subarray(0, 1024).includes(Buffer.from("%PDF-")) },
+  {
+    mimeType: "application/xml",
+    extension: "xml",
+    matches: (buffer) => /^(?:\uFEFF)?\s*<(?:(?:\?xml\b)|[A-Za-z_][\w.-]*(?::[A-Za-z_][\w.-]*)?)(?:[\s?>/])/i
+      .test(buffer.subarray(0, 1024).toString("utf8")),
+  },
   { mimeType: "image/jpeg", extension: "jpg", matches: (buffer) => buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff },
   { mimeType: "image/png", extension: "png", matches: (buffer) => buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) },
   { mimeType: "image/gif", extension: "gif", matches: (buffer) => ["GIF87a", "GIF89a"].includes(buffer.subarray(0, 6).toString("ascii")) },

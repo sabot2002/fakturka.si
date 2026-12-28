@@ -44,8 +44,41 @@ function dashboardTabForDocumentType(docType) {
   }
 }
 
+function dashboardDocumentColumn(filter) {
+  switch (String(filter || "all")) {
+    case "CP":
+      return { mode: "job-name", label: "Názov zákazky" };
+    case "ZP":
+    case "PP":
+      return { mode: "pbs-number", label: "Číslo PBS správy" };
+    case "all":
+      return { mode: "mixed", label: "Názov zákazky / PBS správy" };
+    default:
+      return null;
+  }
+}
+
+function dashboardDocumentColumnValue(document, mode) {
+  const docType = String(document?.docType || "CP").toUpperCase();
+  if (mode === "job-name" || (mode === "mixed" && docType === "CP")) {
+    return String(document?.jobName || "");
+  }
+  if (mode === "pbs-number" || (mode === "mixed" && ["ZP", "PP", "VF"].includes(docType))) {
+    return String(document?.pbsReportNumber || "");
+  }
+  return "";
+}
+
 if (typeof window !== "undefined") window.dashboardTabs = dashboardTabs;
 if (typeof window !== "undefined") window.dashboardTabForDocumentType = dashboardTabForDocumentType;
+if (typeof window !== "undefined") window.dashboardDocumentColumn = dashboardDocumentColumn;
+if (typeof window !== "undefined") window.dashboardDocumentColumnValue = dashboardDocumentColumnValue;
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { dashboardTabs, dashboardTabForDocumentType, normalizeDashboardPreferences };
+  module.exports = {
+    dashboardTabs,
+    dashboardTabForDocumentType,
+    dashboardDocumentColumn,
+    dashboardDocumentColumnValue,
+    normalizeDashboardPreferences,
+  };
 }

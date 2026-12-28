@@ -172,6 +172,30 @@ test("preserves Fakturuj XML fallback for quotations when Peppol XML is unavaila
   ]);
 });
 
+test("downloads a held credit note's Fakturuj XML before Peppol has been sent", async () => {
+  const urls = [];
+  const result = await fetchRemoteUbl(
+    { docType: "DP", remoteId: "credit-note-1" },
+    apiConfig,
+    async (url) => {
+      urls.push(url);
+      if (url.endsWith("/peppol/xml")) {
+        const error = new Error("not transmitted");
+        error.response = { status: 404 };
+        throw error;
+      }
+      return { data: Buffer.from("<CreditNote/>") };
+    },
+  );
+
+  assert.deepEqual(urls, [
+    "https://api.fakturuj.si/api/v2/credit-notes/credit-note-1/peppol/xml",
+    "https://api.fakturuj.si/api/v2/credit-notes/credit-note-1/ubl",
+  ]);
+  assert.equal(result.source, "fakturuj-xml");
+  assert.equal(result.buffer.toString(), "<CreditNote/>");
+});
+
 test("does not hide non-404 Peppol API failures with a generic XML fallback", async () => {
   let requestCount = 0;
   await assert.rejects(
@@ -237,6 +261,45 @@ test("holds Peppol until customer send, then submits once with an idempotency ke
   assert.equal(result.status, "sent");
   assert.equal(result.fsReport.state, "pending");
   assert.equal(result.alreadyProcessed, false);
+});
+
+test("submits a synchronized credit note to the credit-note Peppol endpoint", async () => {
+  const calls = [];
+  await sendRemoteInvoiceToPeppol(
+    { id: "local-dp-1", docType: "DP", remoteId: "credit-note-1", number: "DP26001" },
+    { ...apiConfig, fakturujCompanyId: "remote-company-1" },
+    {
+      async get(url) {
+        calls.push({ method: "GET", url });
+        if (url.endsWith("/peppol")) {
+          return { data: { data: { transmitted: false, peppol: null } } };
+        }
+        return {
+          data: {
+            data: {
+              enabled: true,
+              registered: true,
+              status: "active",
+              sendingVerified: true,
+              sendingEnabled: true,
+              sendingPausedAt: null,
+            },
+          },
+        };
+      },
+      async post(url, body, options) {
+        calls.push({ method: "POST", url, body, options });
+        return { data: { status: "sent", peppol: { status: "sent" } } };
+      },
+    },
+  );
+
+  assert.equal(
+    calls[0].url,
+    "https://api.fakturuj.si/api/v2/credit-notes/credit-note-1/peppol",
+  );
+  assert.equal(calls[2].method, "POST");
+  assert.match(calls[2].options.headers["Idempotency-Key"], /^peppol-send-/);
 });
 
 test("does not send Peppol if the company is not active and verified", async () => {

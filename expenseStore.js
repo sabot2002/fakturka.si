@@ -4,14 +4,20 @@ const path = require("node:path");
 const { getPool } = require("./db");
 
 async function ensureSchema() {
-  const migrationPath = path.join(__dirname, "migrations", "005_expense_sync.sql");
-  const statements = fs.readFileSync(migrationPath, "utf8")
-    .split(";")
-    .map((statement) => statement.trim())
-    .filter(Boolean);
   const connection = await getPool().getConnection();
   try {
-    for (const statement of statements) await connection.query(statement);
+    for (const file of [
+      "005_expense_sync.sql",
+      "006_expense_remote_deletions.sql",
+      "007_expense_supplier_overrides.sql",
+    ]) {
+      const migrationPath = path.join(__dirname, "migrations", file);
+      const statements = fs.readFileSync(migrationPath, "utf8")
+        .split(";")
+        .map((statement) => statement.trim())
+        .filter(Boolean);
+      for (const statement of statements) await connection.query(statement);
+    }
   } finally {
     connection.release();
   }
@@ -41,6 +47,16 @@ function mapExpense(row) {
     receivedAt: row.received_at == null ? null : Number(row.received_at),
     paidAt: row.paid_at == null ? null : Number(row.paid_at),
     approvalStatus: row.approval_status,
+    remoteDeletedAt: row.remote_deleted_at instanceof Date
+      ? row.remote_deleted_at.toISOString()
+      : row.remote_deleted_at ? String(row.remote_deleted_at) : null,
+    localSupplierOverride: row.local_supplier_id
+      ? {
+        id: String(row.local_supplier_id),
+        name: String(row.local_supplier_name || ""),
+        ico: String(row.local_supplier_ico || ""),
+      }
+      : null,
     syncedAt: row.synced_at instanceof Date ? row.synced_at.toISOString() : String(row.synced_at),
   };
 }
@@ -136,9 +152,17 @@ async function listRemoteExpenses(companyId) {
   const connection = await getPool().getConnection();
   try {
     const [rows] = await connection.execute(
-      `SELECT * FROM fakturuj_expenses
-       WHERE company_id = ?
-       ORDER BY COALESCE(issue_date, received_at, 0) DESC, remote_id DESC`,
+      `SELECT e.*, d.deleted_at AS remote_deleted_at,
+              s.supplier_id AS local_supplier_id,
+              s.supplier_name AS local_supplier_name,
+              s.supplier_ico AS local_supplier_ico
+       FROM fakturuj_expenses e
+       LEFT JOIN expense_remote_deletions d
+         ON d.company_id = e.company_id AND d.remote_id = e.remote_id
+       LEFT JOIN expense_supplier_overrides s
+         ON s.company_id = e.company_id AND s.remote_id = e.remote_id
+       WHERE e.company_id = ?
+       ORDER BY COALESCE(e.issue_date, e.received_at, 0) DESC, e.remote_id DESC`,
       [String(companyId)],
     );
     return rows.map(mapExpense);
@@ -151,10 +175,100 @@ async function getRemoteExpense(companyId, remoteId) {
   const connection = await getPool().getConnection();
   try {
     const [rows] = await connection.execute(
-      "SELECT * FROM fakturuj_expenses WHERE company_id = ? AND remote_id = ? LIMIT 1",
+      `SELECT e.*, d.deleted_at AS remote_deleted_at,
+              s.supplier_id AS local_supplier_id,
+              s.supplier_name AS local_supplier_name,
+              s.supplier_ico AS local_supplier_ico
+       FROM fakturuj_expenses e
+       LEFT JOIN expense_remote_deletions d
+         ON d.company_id = e.company_id AND d.remote_id = e.remote_id
+       LEFT JOIN expense_supplier_overrides s
+         ON s.company_id = e.company_id AND s.remote_id = e.remote_id
+       WHERE e.company_id = ? AND e.remote_id = ? LIMIT 1`,
       [String(companyId), String(remoteId)],
     );
     return rows[0] ? mapExpense(rows[0]) : null;
+  } finally {
+    connection.release();
+  }
+}
+
+async function setRemoteExpenseSupplierOverride(companyId, remoteId, supplier) {
+  const connection = await getPool().getConnection();
+  try {
+    await connection.execute(
+      `INSERT INTO expense_supplier_overrides (
+         company_id, remote_id, supplier_id, supplier_name, supplier_ico
+       ) VALUES (?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         supplier_id = VALUES(supplier_id),
+         supplier_name = VALUES(supplier_name),
+         supplier_ico = VALUES(supplier_ico)`,
+      [
+        String(companyId),
+        String(remoteId),
+        String(supplier.id),
+        String(supplier.name).slice(0, 255),
+        String(supplier.ico || "").slice(0, 32),
+      ],
+    );
+  } finally {
+    connection.release();
+  }
+}
+
+async function clearRemoteExpenseSupplierOverride(companyId, remoteId) {
+  const connection = await getPool().getConnection();
+  try {
+    await connection.execute(
+      "DELETE FROM expense_supplier_overrides WHERE company_id = ? AND remote_id = ?",
+      [String(companyId), String(remoteId)],
+    );
+  } finally {
+    connection.release();
+  }
+}
+
+async function updateRemoteExpenseState(companyId, remoteId, state, paidAt) {
+  const connection = await getPool().getConnection();
+  try {
+    await connection.execute(
+      `UPDATE fakturuj_expenses
+       SET state = ?, paid_at = ?,
+           raw_data = JSON_SET(raw_data, '$.state', ?, '$.paidAt', ?),
+           synced_at = UTC_TIMESTAMP()
+       WHERE company_id = ? AND remote_id = ?`,
+      [state, paidAt, state, paidAt, String(companyId), String(remoteId)],
+    );
+  } finally {
+    connection.release();
+  }
+}
+
+async function hasArchivedExpenseDocument(companyId, remoteId) {
+  const connection = await getPool().getConnection();
+  try {
+    const [rows] = await connection.execute(
+      `SELECT id FROM expense_attachments
+       WHERE company_id = ? AND (remote_id = ? OR linked_remote_id = ?)
+       LIMIT 1`,
+      [String(companyId), String(remoteId), String(remoteId)],
+    );
+    return rows.length > 0;
+  } finally {
+    connection.release();
+  }
+}
+
+async function markRemoteExpenseDeleted(companyId, remoteId, deletedAt = new Date().toISOString()) {
+  const connection = await getPool().getConnection();
+  try {
+    await connection.execute(
+      `INSERT INTO expense_remote_deletions (company_id, remote_id, deleted_at)
+       VALUES (?, ?, ?)
+       ON DUPLICATE KEY UPDATE deleted_at = VALUES(deleted_at)`,
+      [String(companyId), String(remoteId), sqlDateTime(deletedAt)],
+    );
   } finally {
     connection.release();
   }
@@ -438,16 +552,21 @@ module.exports = {
   addEmailAttachment,
   addRemoteAttachment,
   claimAutomaticSync,
+  clearRemoteExpenseSupplierOverride,
   ensureSchema,
   getAttachment,
   getAttachmentById,
   getRemoteExpense,
   getSyncState,
+  hasArchivedExpenseDocument,
   hasRemoteAttachment,
   linkAttachment,
   listAttachments,
   listRemoteExpenses,
+  markRemoteExpenseDeleted,
   setChannelSyncResult,
+  setRemoteExpenseSupplierOverride,
+  updateRemoteExpenseState,
   updateImapProgress,
   upsertRemoteExpenses,
 };

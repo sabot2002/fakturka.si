@@ -721,6 +721,17 @@
       </div>
     </div>
 
+    <div class="form-row document-reference-row" id="documentReferenceRow" style="display:none;">
+      <div class="form-group" id="jobNameGroup" style="display:none;">
+        <label for="jobName">Názov zákazky</label>
+        <input type="text" id="jobName" maxlength="500" oninput="saveDraft()" placeholder="napr. Rekonštrukcia rodinného domu - etapa 2" />
+      </div>
+      <div class="form-group" id="pbsReportNumberGroup" style="display:none; flex:0 1 300px;">
+        <label for="pbsReportNumber">Číslo PBS správy</label>
+        <input type="text" id="pbsReportNumber" maxlength="64" oninput="saveDraft()" placeholder="napr. PBS 26/019" />
+      </div>
+    </div>
+
     <div class="card">
       <table id="itemsTable">
         <thead>

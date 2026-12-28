@@ -93,32 +93,40 @@ async function syncFakturujExpenses({ apiConfig, companyId, store, archive, requ
   let archivedPeppol = 0;
   const warnings = [];
   for (const expense of expenses) {
-    if (String(expense.source).toUpperCase() !== "PEPPOL"
-      || await store.hasRemoteAttachment(companyId, expense.remoteId, "PEPPOL_ZIP")) continue;
+    if (String(expense.source).toUpperCase() !== "PEPPOL") continue;
 
-    try {
-      const baseUrl = apiConfig.url.replace(/\/+$/, "");
-      const response = await request(
-        `${baseUrl}/expenses/${encodeURIComponent(expense.remoteId)}/peppol/zip`,
-        {
-          headers: { Authorization: `Bearer ${apiConfig.key}` },
-          responseType: "arraybuffer",
-          timeout: 30000,
-        },
-      );
-      const buffer = Buffer.from(response.data);
-      const file = archive.archiveBuffer({ companyId, buffer });
-      await store.addRemoteAttachment({
-        companyId,
-        remoteId: expense.remoteId,
-        sourceType: "PEPPOL_ZIP",
-        filename: `${expense.supplierInvoiceNumber || expense.expenseNumber || expense.remoteId}.zip`,
-        file,
-      });
-      archivedPeppol++;
-    } catch (error) {
-      warnings.push(`Peppol ZIP ${expense.remoteId}: ${error.response?.status || error.message}`);
+    const baseUrl = apiConfig.url.replace(/\/+$/, "");
+    const fileBaseName = expense.supplierInvoiceNumber || expense.expenseNumber || expense.remoteId;
+    let archivedFiles = 0;
+    for (const document of [
+      { format: "xml", sourceType: "PEPPOL_XML", extension: "xml" },
+      { format: "zip", sourceType: "PEPPOL_ZIP", extension: "zip" },
+    ]) {
+      if (await store.hasRemoteAttachment(companyId, expense.remoteId, document.sourceType)) continue;
+      try {
+        const response = await request(
+          `${baseUrl}/expenses/${encodeURIComponent(expense.remoteId)}/peppol/${document.format}`,
+          {
+            headers: { Authorization: `Bearer ${apiConfig.key}` },
+            responseType: "arraybuffer",
+            timeout: 30000,
+          },
+        );
+        const buffer = Buffer.from(response.data);
+        const file = archive.archiveBuffer({ companyId, buffer });
+        await store.addRemoteAttachment({
+          companyId,
+          remoteId: expense.remoteId,
+          sourceType: document.sourceType,
+          filename: `${fileBaseName}.${document.extension}`,
+          file,
+        });
+        archivedFiles++;
+      } catch (error) {
+        warnings.push(`Peppol ${document.format.toUpperCase()} ${expense.remoteId}: ${error.response?.status || error.message}`);
+      }
     }
+    if (archivedFiles > 0) archivedPeppol++;
   }
 
   await store.setChannelSyncResult(companyId, "api", {

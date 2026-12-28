@@ -51,7 +51,7 @@
       <h1>Klienti / Dodávatelia</h1>
       <div>
         <button class="btn btn-warning" onclick="previewSync()">🔍 Porovnať s Fakturuj.si (Náhľad)</button>
-        <button class="btn btn-primary" onclick="syncWithFakturuj()">🔄 Rýchla synchronizácia</button>
+        <button class="btn btn-primary" onclick="syncWithFakturuj(event)">🔄 Rýchla synchronizácia</button>
         <a href="/dashboard.html" class="btn btn-secondary">Späť na Dashboard</a>
       </div>
     </div>
@@ -232,7 +232,7 @@
           });
       }
 
-      function syncWithFakturuj() {
+      function syncWithFakturuj(event) {
           const activeCompanyId = localStorage.getItem("activeCompanyId");
           if (!activeCompanyId) {
               alert("Najprv si vyberte aktívnu firmu v Dashboarde.");
@@ -240,7 +240,7 @@
           }
           if (!confirm("Naozaj chcete synchronizovať kontakty s Fakturuj.si? Táto akcia môže trvať niekoľko sekúnd.")) return;
 
-          const btn = event.target;
+          const btn = event.currentTarget;
           btn.textContent = "Synchronizujem...";
           btn.disabled = true;
 

@@ -21,6 +21,11 @@ const REMOTE_NUMBERING_TYPES = {
     numberField: "invoiceNumber",
     seriesType: "invoice-index",
   },
+  DP: {
+    collection: "credit-notes",
+    numberField: "creditNoteNumber",
+    seriesType: "credit-note-index",
+  },
 };
 
 function numberingError(message, statusCode = 409) {
@@ -154,13 +159,42 @@ async function getRemoteNextDocumentNumber(
     );
   }
 
-  const documentsByClient = await mapWithConcurrency(clientIds, 4, (clientId) => fetchAllPages(
-    `${baseUrl}/${config.collection}`,
-    { companyId: remoteCompanyId, clientId },
-    apiConfig,
-    request,
-  ));
-  const documents = documentsByClient.flat();
+  let documents;
+  if (type === "DP") {
+    const invoicesByClient = await mapWithConcurrency(clientIds, 4, (clientId) => fetchAllPages(
+      `${baseUrl}/invoices`,
+      { companyId: remoteCompanyId, clientId },
+      apiConfig,
+      request,
+    ));
+    const invoices = invoicesByClient.flatMap((clientInvoices, clientIndex) => (
+      clientInvoices.map((invoice) => ({ invoice, clientId: clientIds[clientIndex] }))
+    ));
+    const creditNotesByInvoice = await mapWithConcurrency(invoices, 4, ({ invoice, clientId }) => {
+      const invoiceId = String(invoice?._id || invoice?.id || "");
+      if (!invoiceId) {
+        throw numberingError(
+          "Fakturuj.si vrátil faktúru bez ID; číslovanie dobropisu nemožno bezpečne overiť.",
+          502,
+        );
+      }
+      return fetchAllPages(
+        `${baseUrl}/credit-notes`,
+        { companyId: remoteCompanyId, clientId, invoiceId },
+        apiConfig,
+        request,
+      );
+    });
+    documents = creditNotesByInvoice.flat();
+  } else {
+    const documentsByClient = await mapWithConcurrency(clientIds, 4, (clientId) => fetchAllPages(
+      `${baseUrl}/${config.collection}`,
+      { companyId: remoteCompanyId, clientId },
+      apiConfig,
+      request,
+    ));
+    documents = documentsByClient.flat();
+  }
   const matchingNumbers = documents
     .map((document) => ({
       number: String(document?.[config.numberField] || ""),

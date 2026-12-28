@@ -210,25 +210,36 @@ test("distinguishes manual customer delivery and continues partial advance payme
   assert.equal(partialPayment.steps.find(({ id }) => id === "tax-document").status, "unknown");
 });
 
-test("sends a local credit note to the customer before showing its sync limitation", () => {
-  const workflow = getDocumentWorkflow({
+test("requires a synchronized source invoice before creating a remote credit note", () => {
+  const blocked = getDocumentWorkflow({
     docType: "DP",
     companyId: "vertis",
     remoteId: null,
   }, liveSettings);
 
-  assert.equal(workflow.steps.find(({ id }) => id === "fakturuj").status, "blocked");
-  assert.equal(workflow.nextAction, "Odoslať dobropis zákazníkovi.");
+  assert.equal(blocked.steps.find(({ id }) => id === "fakturuj").status, "blocked");
+  assert.equal(blocked.nextStepId, "fakturuj");
+  assert.match(blocked.nextAction, /pôvodnú faktúru/);
+  assert.equal(blocked.emailBlockedUntilSync, true);
 
-  const sent = getDocumentWorkflow({
+  const ready = getDocumentWorkflow({
     docType: "DP",
     companyId: "vertis",
     remoteId: null,
-    emailSentAt: "2026-12-08T10:00:00.000Z",
+    parentInvoiceRemoteId: "remote-invoice-1",
   }, liveSettings);
-  assert.equal(sent.nextStepId, "peppol");
-  assert.equal(sent.nextStepStatus, "blocked");
-  assert.match(sent.nextAction, /Samostatná synchronizácia dobropisu/);
+  assert.equal(ready.steps.find(({ id }) => id === "fakturuj").status, "pending");
+  assert.equal(ready.nextStepId, "fakturuj");
+
+  const synced = getDocumentWorkflow({
+    docType: "DP",
+    companyId: "vertis",
+    remoteId: "remote-credit-note-1",
+    emailSentAt: null,
+    peppolStatus: "held",
+  }, liveSettings);
+  assert.equal(synced.nextStepId, "customer");
+  assert.match(synced.nextAction, /Odoslať dobropis/);
 });
 
 test("guides a paid advance invoice to settlement and calls out DDP verification", () => {

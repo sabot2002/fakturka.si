@@ -88,11 +88,16 @@ const fakturujWorkflow = (() => {
           detail: `Doklad je synchronizovaný${document.remoteNumber ? ` pod číslom ${document.remoteNumber}` : ""}. Stav: ${remoteStatus}.`,
         });
       } else if (docType === "DP") {
+        const parentInvoiceLinked = Boolean(document?.parentInvoiceRemoteId);
         steps.push({
           id: "fakturuj",
           label: "Fakturuj.si",
-          status: "blocked",
-          detail: "Dobropis treba vytvoriť cez pôvodnú faktúru; samostatná synchronizácia ešte nie je dostupná.",
+          status: parentInvoiceLinked ? apiLive ? "pending" : "blocked" : "blocked",
+          detail: parentInvoiceLinked
+            ? apiLive
+              ? "Dobropis ešte nebol vytvorený vo Fakturuj.si."
+              : "Odosielanie do Fakturuj.si je vypnuté v testovacom režime."
+            : "Najskôr synchronizujte pôvodnú faktúru; dobropis sa vytvára priamo k nej.",
         });
       } else if (!apiLive) {
         steps.push({
@@ -199,7 +204,7 @@ const fakturujWorkflow = (() => {
         detail: knownPeppolStatus
           ? `${peppolDetails[peppolStatus]}${fsReportDetail}`
           : docType === "DP" && !hasRemoteDocument
-            ? "Samostatná synchronizácia dobropisu nie je dostupná; doručenie e-faktúry nie je potvrdené."
+            ? "Najskôr synchronizujte pôvodnú faktúru a vytvorte dobropis vo Fakturuj.si."
             : hasRemoteDocument
               ? document?.peppolStatus === "unknown" && document?.peppolStatusReason
                 ? `Výsledok volania API sa nepodarilo potvrdiť (${document.peppolStatusReason}); skontrolujte stav vo Fakturuj.si.`
@@ -368,6 +373,8 @@ const fakturujWorkflow = (() => {
       setNextAction(null, advanceInvoiceNextAction, "waiting", false);
     } else if (syncStep?.status === "pending") {
       setNextAction("fakturuj", "Synchronizovať doklad s Fakturuj.si.");
+    } else if (docType === "DP" && syncStep?.status === "blocked" && apiLive) {
+      setNextAction("fakturuj", syncStep.detail, "blocked");
     } else if (!emailSent) {
       setNextAction("customer", customerAction);
     } else if (steps.find((step) => step.id === "xml-delivery")?.status === "pending") {
@@ -457,7 +464,7 @@ const fakturujWorkflow = (() => {
       docType,
       emailBlockedUntilSync: apiLive
         && !hasRemoteDocument
-        && ["CP", "ZP", "PP", "VF"].includes(docType),
+        && ["CP", "ZP", "PP", "VF", "DP"].includes(docType),
       nextAction,
       nextStepId,
       nextStepStatus,

@@ -277,6 +277,7 @@ function initEditor(idParam, draftParam, fromParam, defaultCompanyId, fromZpPara
         const { paidAmount } = getAdvanceInvoiceAmounts(zpDoc);
         advanceRequestedAmount = 0;
         advancePaymentAmount = paidAmount;
+        document.getElementById("pbsReportNumber").value = zpDoc.pbsReportNumber || "";
         if (zpDoc.parentDocument) {
           loadSavedDocument(zpDoc.parentDocument, true);
           setTimeout(() => { setDefaultDates(document.getElementById("companySelect").value, "VF"); }, 150);
@@ -355,4 +356,5 @@ function initEditor(idParam, draftParam, fromParam, defaultCompanyId, fromZpPara
     const statusGroup = document.getElementById("cpStatusGroup");
     if (statusGroup) statusGroup.style.display = "none";
   }
+  updateDocumentReferenceFields();
 }

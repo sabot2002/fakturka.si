@@ -46,14 +46,14 @@ test("builds a stable, document-scoped idempotency key for Peppol delivery", () 
   const request = {
     documentId: "document-1",
     remoteCompanyId: "remote-company-1",
-    remoteInvoiceId: "invoice-1",
+    remoteDocumentId: "invoice-1",
   };
   const key = buildFakturujPeppolSendIdempotencyKey(request);
 
   assert.equal(buildFakturujPeppolSendIdempotencyKey(request), key);
   assert.match(key, /^peppol-send-[a-f0-9]{64}$/);
   assert.notEqual(
-    buildFakturujPeppolSendIdempotencyKey({ ...request, remoteInvoiceId: "invoice-2" }),
+    buildFakturujPeppolSendIdempotencyKey({ ...request, remoteDocumentId: "invoice-2" }),
     key,
   );
   assert.ok(key.length <= 200);

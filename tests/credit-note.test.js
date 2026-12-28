@@ -48,14 +48,17 @@ test("prevents cumulative credit notes from exceeding the original invoice", () 
   ]), /presahuje zostávajúcu sumu/);
 });
 
-test("requires a local PP from the same company and client", () => {
+test("allows a synchronized PP and still requires the same company and client", () => {
   const credit = {
     companyId: "company-1",
     clientId: "client-1",
     items: { item: { quantity: 1, price: 1, vat: 0 } },
   };
-  assert.throws(() => validateCreditNote({ ...sourceInvoice, docType: "CP" }, credit), /iba k lokálnej/);
-  assert.throws(() => validateCreditNote({ ...sourceInvoice, remoteId: "remote-1" }, credit), /synchronizovanej/);
+  assert.throws(() => validateCreditNote({ ...sourceInvoice, docType: "CP" }, credit), /iba k vyúčtovacej/);
+  assert.equal(
+    validateCreditNote({ ...sourceInvoice, remoteId: "remote-1" }, credit).creditTotal,
+    1,
+  );
   assert.throws(() => validateCreditNote(sourceInvoice, { ...credit, clientId: "other-client" }), /rovnakej firme/);
 });
 

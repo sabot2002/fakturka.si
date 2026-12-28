@@ -5,6 +5,8 @@ const test = require("node:test");
 const {
   dashboardTabs,
   dashboardTabForDocumentType,
+  dashboardDocumentColumn,
+  dashboardDocumentColumnValue,
   normalizeDashboardPreferences,
 } = require("../public/dashboardPreferences");
 
@@ -63,4 +65,20 @@ test("maps document types to their corresponding dashboard tabs", () => {
   assert.equal(dashboardTabForDocumentType("DP"), "DP");
   assert.equal(dashboardTabForDocumentType("DDP"), "DDP");
   assert.equal(dashboardTabForDocumentType("unknown"), "all");
+});
+
+test("selects the document reference column by dashboard tab", () => {
+  assert.equal(dashboardDocumentColumn("CP").label, "Názov zákazky");
+  assert.equal(dashboardDocumentColumn("ZP").label, "Číslo PBS správy");
+  assert.equal(dashboardDocumentColumn("PP").label, "Číslo PBS správy");
+  assert.equal(dashboardDocumentColumn("all").mode, "mixed");
+  assert.equal(dashboardDocumentColumn("DP"), null);
+  assert.equal(
+    dashboardDocumentColumnValue({ docType: "CP", jobName: "Zateplenie" }, "mixed"),
+    "Zateplenie",
+  );
+  assert.equal(
+    dashboardDocumentColumnValue({ docType: "VF", pbsReportNumber: "PBS 26/019" }, "mixed"),
+    "PBS 26/019",
+  );
 });

@@ -46,10 +46,7 @@ function calculateCreditNoteTotal(document) {
 
 function validateCreditNote(source, creditNote, existingCreditNotes = []) {
   if (String(source?.docType || "").toUpperCase() !== "PP") {
-    throw new RangeError("Dobropis možno vytvoriť iba k lokálnej vyúčtovacej faktúre.");
-  }
-  if (source.remoteId) {
-    throw new RangeError("K faktúre synchronizovanej s Fakturuj.si nemožno vytvoriť lokálny dobropis.");
+    throw new RangeError("Dobropis možno vytvoriť iba k vyúčtovacej faktúre.");
   }
   if (String(source.companyId) !== String(creditNote?.companyId)
     || String(source.clientId) !== String(creditNote?.clientId)) {

@@ -15,6 +15,8 @@ test("stores only document extensions in metadata", () => {
     clientSnapshot: { name: "Klient" },
     items: { item: [{ description: "Práca" }] },
     number: "CP-1",
+    jobName: "Rekonštrukcia podkrovia",
+    pbsReportNumber: "PBS 26/019",
     summary: {
       subtotal: "10.00 €",
       discountTotal: "0.00 €",
@@ -27,6 +29,8 @@ test("stores only document extensions in metadata", () => {
 
   assert.deepStrictEqual(metadata, {
     customFlag: true,
+    jobName: "Rekonštrukcia podkrovia",
+    pbsReportNumber: "PBS 26/019",
     summary: { advanceRequested: "5.00 €" },
   });
 });

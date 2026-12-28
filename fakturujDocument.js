@@ -92,15 +92,17 @@ async function fetchRemoteUbl(document, apiConfig, request = (...args) => axios.
 async function sendRemoteInvoiceToPeppol(document, apiConfig, request = axios) {
   const documentType = getRemoteDocumentType(document);
   const collection = getRemoteCollection(document);
-  if (!["PP", "FA", "VF"].includes(documentType) || collection !== "invoices") {
-    throw new Error("Cez Peppol možno odoslať iba synchronizovanú faktúru.");
+  const isInvoice = ["PP", "FA", "VF"].includes(documentType) && collection === "invoices";
+  const isCreditNote = documentType === "DP" && collection === "credit-notes";
+  if (!isInvoice && !isCreditNote) {
+    throw new Error("Cez Peppol možno odoslať iba synchronizovanú faktúru alebo dobropis.");
   }
   if (!document.remoteId || !apiConfig.fakturujCompanyId) {
     throw new Error("Pre odoslanie cez Peppol chýba synchronizovaný doklad alebo firma Fakturuj.si.");
   }
 
   const baseUrl = apiConfig.url.replace(/\/$/, "");
-  const documentUrl = `${baseUrl}/invoices/${encodeURIComponent(document.remoteId)}`;
+  const documentUrl = `${baseUrl}/${collection}/${encodeURIComponent(document.remoteId)}`;
   const config = {
     headers: { Authorization: `Bearer ${apiConfig.key}` },
     timeout: 30000,
@@ -163,7 +165,7 @@ async function sendRemoteInvoiceToPeppol(document, apiConfig, request = axios) {
       "Idempotency-Key": buildFakturujPeppolSendIdempotencyKey({
         documentId: document.id || document.number || document.remoteId,
         remoteCompanyId: apiConfig.fakturujCompanyId,
-        remoteInvoiceId: document.remoteId,
+        remoteDocumentId: document.remoteId,
       }),
     },
   });

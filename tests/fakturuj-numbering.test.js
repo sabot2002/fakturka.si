@@ -121,6 +121,55 @@ test("starts an empty annual advance-invoice series at the first number for that
   });
 });
 
+test("derives the next credit-note number across invoices and their paged credit notes", async () => {
+  const requests = [];
+  const next = await getRemoteNextDocumentNumber(
+    "DP",
+    apiConfig,
+    createNumberingSequence("DP", "2026-12-28", {
+      numbering_dp: { prefix: "DP", format: "YYCCC" },
+    }),
+    async (url, options) => {
+      requests.push({ url, options });
+      if (url.endsWith("/numbering-series")) {
+        return response([{
+          documentType: "credit-note-index",
+          isDefault: true,
+          numberPrefix: "DP",
+          documentNumberFormat: "CUSTOM",
+          customNumberPattern: "YYCCC",
+        }]);
+      }
+      if (url.endsWith("/clients")) {
+        return response([{ _id: "client-1" }, { _id: "client-2" }]);
+      }
+      if (url.endsWith("/invoices")) {
+        return response([{ _id: `invoice-${options.params.clientId}` }]);
+      }
+      assert.equal(url.endsWith("/credit-notes"), true);
+      assert.equal(options.params.companyId, "remote-company");
+      assert.ok(options.params.clientId);
+      assert.ok(options.params.invoiceId);
+      if (options.params.clientId === "client-1") {
+        return options.params.offset === 0
+          ? response([{ creditNoteNumber: "DP26001" }], 2)
+          : response([{ creditNoteNumber: "DP26002" }], 2);
+      }
+      return options.params.offset === 0
+        ? response([{ creditNoteNumber: "DP26003" }])
+        : response([]);
+    },
+  );
+
+  assert.deepEqual(next, {
+    lastNumber: "DP26003",
+    nextNumber: "DP26004",
+    lastIndex: 3,
+    matchedCount: 3,
+  });
+  assert.equal(requests.filter(({ url }) => url.endsWith("/credit-notes")).length, 3);
+});
+
 test("refuses to guess when a non-annual Fakturuj series has no matching documents", async () => {
   await assert.rejects(
     getRemoteNextDocumentNumber(
