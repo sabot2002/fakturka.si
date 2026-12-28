@@ -14,9 +14,11 @@ jobs:
           username: ${{ secrets.USERNAME }}
           key: ${{ secrets.SSH_KEY }}
           script: |
+            set -eu
             cd /opt/faktury/app_code
-            git fetch origin main
-            git reset --hard origin/main
+            git -c safe.directory=/opt/faktury/app_code fetch origin main
+            git -c safe.directory=/opt/faktury/app_code reset --hard origin/main
+            git -c safe.directory=/opt/faktury/app_code rev-parse --short HEAD
             cd /opt/faktury
             docker compose restart faktury-app
 #toto je test
