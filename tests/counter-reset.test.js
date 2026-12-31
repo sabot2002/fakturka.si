@@ -6,7 +6,19 @@ const test = require("node:test");
 const {
   clearLegacyCounterForSequence,
   clearLegacyCountersForCompany,
+  getCompanyScopedLegacyCounterEntries,
 } = require("../appDataStore");
+
+test("keeps legacy counters company-scoped and ignores old global counters", () => {
+  assert.deepEqual(getCompanyScopedLegacyCounterEntries({
+    PP: 9,
+    "company-1": { PP: 1 },
+    "company-2": { PP: 0 },
+  }), [
+    { companyId: "company-1", documentType: "PP", lastNumber: 1 },
+    { companyId: "company-2", documentType: "PP", lastNumber: 0 },
+  ]);
+});
 
 test("clears legacy counters for the selected company without changing other company counters", (context) => {
   const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "fakturka-counters-"));

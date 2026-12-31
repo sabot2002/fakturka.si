@@ -1,6 +1,9 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { syncFakturujSupplierContacts } = require("../fakturujSupplierSync");
+const {
+  ensureFakturujSupplierContact,
+  syncFakturujSupplierContacts,
+} = require("../fakturujSupplierSync");
 
 const apiConfig = {
   url: "https://api.example.test/api/v2/",
@@ -159,4 +162,75 @@ test("rejects malformed remote supplier pages instead of silently skipping them"
     }),
     /bez platného ID alebo názvu/,
   );
+});
+
+test("creates and links a selected local supplier before sending an expense", async () => {
+  const contact = {
+    id: "local-supplier",
+    name: "Dodávateľ, s. r. o.",
+    ico: "12345678",
+    dic: "2020304050",
+    roles: ["supplier"],
+    allowedCompanies: ["firm-1"],
+  };
+  const saved = [];
+  const postCalls = [];
+  const result = await ensureFakturujSupplierContact({
+    apiConfig,
+    companyId: "firm-1",
+    contact,
+    getClients: async () => [contact],
+    saveClient: async (client) => saved.push(client),
+    getRequest: async () => ({
+      data: { success: true, totalCount: 0, data: [] },
+    }),
+    request: async (...args) => {
+      postCalls.push(args);
+      return { data: { success: true, id: "0123456789abcdef01234567" } };
+    },
+  });
+
+  assert.equal(postCalls.length, 1);
+  assert.equal(postCalls[0][0], "https://api.example.test/api/v2/clients");
+  assert.equal(postCalls[0][1].companyId, "remote-company");
+  assert.equal(postCalls[0][1].clientType, "SUPPLIER");
+  assert.equal(postCalls[0][1].companyName, contact.name);
+  assert.equal(result.supplier.id, "0123456789abcdef01234567");
+  assert.equal(saved[0].fakturujIds["firm-1"].supplier, result.supplier.id);
+});
+
+test("matches a selected supplier by identity before creating a remote duplicate", async () => {
+  const contact = {
+    id: "local-supplier",
+    name: "Dodávateľ",
+    ico: "12345678",
+    roles: ["supplier"],
+    allowedCompanies: ["firm-1"],
+  };
+  const saved = [];
+  const result = await ensureFakturujSupplierContact({
+    apiConfig,
+    companyId: "firm-1",
+    contact,
+    getClients: async () => [contact],
+    saveClient: async (client) => saved.push(client),
+    getRequest: async () => ({
+      data: {
+        success: true,
+        totalCount: 1,
+        data: [{
+          _id: "abcdef0123456789abcdef01",
+          companyName: "Dodávateľ",
+          clientType: "SUPPLIER",
+          ico: "12345678",
+        }],
+      },
+    }),
+    request: async () => {
+      throw new Error("A duplicate remote supplier must not be created.");
+    },
+  });
+
+  assert.equal(result.supplier.id, "abcdef0123456789abcdef01");
+  assert.equal(saved[0].fakturujIds["firm-1"].supplier, result.supplier.id);
 });

@@ -1,5 +1,6 @@
 const path = require("path");
 const os = require("node:os");
+const { pipeline } = require("node:stream/promises");
 const crypto = require("node:crypto");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
 process.env.PUPPETEER_CACHE_DIR = path.join(__dirname, ".cache", "puppeteer");
@@ -24,6 +25,7 @@ const multer = require("multer");
 const { XMLBuilder, XMLParser } = require("fast-xml-parser");
 const axios = require("axios");
 const nodemailer = require("nodemailer");
+const yazl = require("yazl");
 const documentStore = require("./documentStore");
 const { generatePaymentUbl } = require("./ubl");
 const { generatePaymentQr } = require("./paymentQr");
@@ -59,11 +61,21 @@ const {
 } = require("./fakturujAdvancePayment");
 const { getSmtpSettings } = require("./smtpSettings");
 const expenseStore = require("./expenseStore");
-const { createExpenseArchive, safeFileName } = require("./expenseArchive");
-const { normalizeExpense, syncFakturujExpenses } = require("./fakturujExpenses");
-const { syncFakturujSupplierContacts } = require("./fakturujSupplierSync");
+const { createExpenseArchive, detectFileType, safeFileName } = require("./expenseArchive");
+const { parseExpenseUbl } = require("./expenseUblPreview");
+const { fetchAllExpenses, normalizeExpense, syncFakturujExpenses } = require("./fakturujExpenses");
 const {
-  deleteExpense: deleteFakturujExpense,
+  buildFakturujExpensePayload,
+  findDuplicateExpense,
+  normalizeManualExpenseInput,
+} = require("./manualExpense");
+const {
+  ensureFakturujSupplierContact,
+  syncFakturujSupplierContacts,
+} = require("./fakturujSupplierSync");
+const {
+  attachExpenseReceipt,
+  createExpense: createFakturujExpense,
   fetchExpenseDetail,
   fetchExpenseSuppliers,
   patchExpense: patchFakturujExpense,
@@ -116,6 +128,7 @@ const {
   groupBackupFiles,
 } = require("./backupCloudStorage");
 const { getPool } = require("./db");
+const helpStore = require("./helpStore");
 
 function getCompanyAccountingYear(companyId, settings, fallbackYear = new Date().getFullYear()) {
   const companySettings = settings.perCompany?.[String(companyId)] || {};
@@ -126,6 +139,19 @@ const PORT = process.env.PORT || 8080;
 const backupFormat = getBackupFormat();
 const puppeteer = require("puppeteer");
 const upload = multer({ storage: multer.memoryStorage() });
+const helpImageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: helpStore.MAX_HELP_IMAGE_BYTES,
+    files: 1,
+    fields: 5,
+    fieldSize: 16 * 1024,
+  },
+});
+const expenseAttachmentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024, files: 1 },
+});
 const backupUpload = multer({
   dest: os.tmpdir(),
   limits: { fileSize: 2 * 1024 * 1024 * 1024, files: 1 },
@@ -927,6 +953,188 @@ app.get("/api/auth/status", (req, res) => {
     user: req.session.user || null,
     adminUnlockedUntil: getAdminUnlockExpiry(req),
   });
+});
+
+function requireHelpLogin(req, res, next) {
+  if (req.session.loggedIn && req.session.user) return next();
+  return res.status(401).json({ error: "Najprv sa prihláste." });
+}
+
+function receiveHelpImageUpload(req, res, next) {
+  helpImageUpload.single("image")(req, res, (error) => {
+    if (!error) return next();
+    const tooLarge = error.code === "LIMIT_FILE_SIZE";
+    return res.status(tooLarge ? 413 : 400).json({
+      error: tooLarge
+        ? "Obrázok môže mať najviac 5 MB."
+        : "Nahratie obrázka sa nepodarilo.",
+    });
+  });
+}
+
+app.get("/api/help/articles", requireHelpLogin, async (req, res) => {
+  try {
+    res.json({ articles: await helpStore.listArticles() });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get("/api/help/articles/:id/image", requireHelpLogin, async (req, res) => {
+  try {
+    const image = await helpStore.getArticleImage(req.params.id);
+    if (!image) return res.status(404).json({ error: "Fotografia článku sa nenašla." });
+    if (!["image/jpeg", "image/png", "image/webp"].includes(image.mimeType)) {
+      return res.status(500).json({ error: "Fotografia článku má nepodporovaný formát." });
+    }
+    res.set("Content-Type", image.mimeType);
+    res.set("X-Content-Type-Options", "nosniff");
+    res.set("Cache-Control", "private, no-store");
+    res.send(image.buffer);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post("/api/help/articles", requireHelpLogin, receiveHelpImageUpload, async (req, res) => {
+  try {
+    const author = req.session.user.name || req.session.user.key || "";
+    const article = await helpStore.createArticle(req.body, author, req.file);
+    res.status(201).json({ article });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.patch(
+  "/api/help/articles/:id",
+  requireHelpLogin,
+  receiveHelpImageUpload,
+  async (req, res) => {
+    try {
+      const author = req.session.user.name || req.session.user.key || "";
+      const article = await helpStore.updateArticle(req.params.id, req.body, author, {
+        image: req.file,
+        removeImage: req.body.removeImage === "true",
+      });
+      if (!article) return res.status(404).json({ error: "Článok Pomoci sa nenašiel." });
+      res.json({ article });
+    } catch (error) {
+      res.status(error.status || 500).json({ error: error.message });
+    }
+  },
+);
+
+app.delete("/api/help/articles/:id", requireHelpLogin, async (req, res) => {
+  try {
+    const deleted = await helpStore.deleteArticle(req.params.id);
+    if (!deleted) return res.status(404).json({ error: "Používateľský článok sa nenašiel." });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get("/api/help/gallery", requireHelpLogin, async (req, res) => {
+  try {
+    res.json(await helpStore.listGallery());
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post("/api/help/gallery/categories", requireHelpLogin, async (req, res) => {
+  try {
+    const author = req.session.user.name || req.session.user.key || "";
+    const category = await helpStore.createGalleryCategory(req.body.name, author);
+    res.status(201).json({ category });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.patch("/api/help/gallery/categories/:id", requireHelpLogin, async (req, res) => {
+  try {
+    const category = await helpStore.updateGalleryCategory(req.params.id, req.body.name);
+    if (!category) return res.status(404).json({ error: "Kategória galérie sa nenašla." });
+    res.json({ category });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.delete("/api/help/gallery/categories/:id", requireHelpLogin, async (req, res) => {
+  try {
+    const deleted = await helpStore.deleteGalleryCategory(req.params.id);
+    if (!deleted) return res.status(404).json({ error: "Kategória galérie sa nenašla." });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post(
+  "/api/help/gallery/images",
+  requireHelpLogin,
+  receiveHelpImageUpload,
+  async (req, res) => {
+    try {
+      const author = req.session.user.name || req.session.user.key || "";
+      const image = await helpStore.createGalleryUpload(req.body, author, req.file);
+      res.status(201).json({ image });
+    } catch (error) {
+      res.status(error.status || 500).json({ error: error.message });
+    }
+  },
+);
+
+app.post("/api/help/gallery/links", requireHelpLogin, async (req, res) => {
+  try {
+    const author = req.session.user.name || req.session.user.key || "";
+    const image = await helpStore.createGalleryLink(req.body, author);
+    res.status(201).json({ image });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.patch("/api/help/gallery/images/:id/category", requireHelpLogin, async (req, res) => {
+  try {
+    const updated = await helpStore.updateGalleryImageCategory(
+      req.params.id,
+      req.body.categoryId,
+    );
+    if (!updated) return res.status(404).json({ error: "Obrázok v galérii sa nenašiel." });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.delete("/api/help/gallery/images/:id", requireHelpLogin, async (req, res) => {
+  try {
+    const deleted = await helpStore.deleteGalleryImage(req.params.id);
+    if (!deleted) return res.status(404).json({ error: "Obrázok v galérii sa nenašiel." });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.get("/api/help/gallery/images/:id/content", requireHelpLogin, async (req, res) => {
+  try {
+    const image = await helpStore.getGalleryImageContent(req.params.id);
+    if (!image) return res.status(404).json({ error: "Obrázok v galérii sa nenašiel." });
+    if (!["image/jpeg", "image/png", "image/webp"].includes(image.mimeType)) {
+      return res.status(500).json({ error: "Obrázok v galérii má nepodporovaný formát." });
+    }
+    res.set("Content-Type", image.mimeType);
+    res.set("X-Content-Type-Options", "nosniff");
+    res.set("Cache-Control", "private, no-store");
+    res.send(image.buffer);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
 app.post("/api/auth/verify-admin", (req, res) => {
@@ -2176,18 +2384,154 @@ function requireExpenseRemoteId(value) {
   return remoteId;
 }
 
+function receiveExpenseAttachmentUpload(req, res, next) {
+  expenseAttachmentUpload.single("file")(req, res, (error) => {
+    if (!error) return next();
+    const status = error instanceof multer.MulterError
+      ? error.code === "LIMIT_FILE_SIZE" ? 413 : 400
+      : 500;
+    res.status(status).json({
+      error: status === 413
+        ? "Súbor prekračuje limit 25 MB."
+        : error.message,
+    });
+  });
+}
+
 async function requireExpenseAccess(req, companyId) {
+  await requireExpenseCompanyAccess(req, companyId);
+  const apiConfig = getApiConfig(companyId);
+  if (!apiConfig) {
+    throw Object.assign(new Error("Pre firmu nie je nakonfigurované API Fakturuj.si."), { status: 400 });
+  }
+  return apiConfig;
+}
+
+async function requireExpenseCompanyAccess(req, companyId) {
   if (!hasCompanyAccess(req, companyId)) {
     throw Object.assign(new Error("K nákladom tejto firmy nemáte prístup."), { status: 403 });
   }
   if (!(await appDataStore.getCompany(companyId))) {
     throw Object.assign(new Error("Firma sa nenašla."), { status: 404 });
   }
-  const apiConfig = getApiConfig(companyId);
-  if (!apiConfig) {
-    throw Object.assign(new Error("Pre firmu nie je nakonfigurované API Fakturuj.si."), { status: 400 });
+}
+
+function findAccessibleExpenseSupplier(clients, req, companyId, supplierContactId) {
+  const allowedCompanyIds = isAdminRequest(req)
+    ? [companyId]
+    : getUserCompanyIds(req.session.user, runtimeSettings);
+  return clients.find((client) =>
+    String(client.id) === String(supplierContactId)
+    && Array.isArray(client.roles)
+    && client.roles.includes("supplier")
+    && canAccessClient(client, allowedCompanyIds)
+    && (!Array.isArray(client.allowedCompanies)
+      || client.allowedCompanies.length === 0
+      || client.allowedCompanies.map(String).includes(companyId)),
+  );
+}
+
+function expenseSupplierDataFromContact(contact) {
+  return {
+    name: contact.name || "",
+    ico: contact.ico || "",
+    dic: contact.dic || "",
+    icDph: contact.icDph || "",
+    address: contact.address || "",
+    city: contact.city || "",
+    postalCode: contact.zip || "",
+    email: contact.email || "",
+    iban: contact.iban || "",
+  };
+}
+
+async function withManualExpenseLock(companyId, callback) {
+  const lockName = `manual-expense:${crypto.createHash("sha256").update(String(companyId)).digest("hex").slice(0, 48)}`;
+  const connection = await getPool().getConnection();
+  let locked = false;
+  try {
+    const [rows] = await connection.execute("SELECT GET_LOCK(?, 10) AS acquired", [lockName]);
+    if (Number(rows[0]?.acquired) !== 1) {
+      throw Object.assign(
+        new Error("Manuálna faktúra sa nedá uložiť práve teraz. Skúste to znova."),
+        { status: 503 },
+      );
+    }
+    locked = true;
+    return await callback();
+  } finally {
+    try {
+      if (locked) await connection.execute("SELECT RELEASE_LOCK(?)", [lockName]);
+    } finally {
+      connection.release();
+    }
   }
-  return apiConfig;
+}
+
+function expenseMutationLockReason(expense, { localNote = false } = {}) {
+  const source = String(expense?.source || "").toUpperCase();
+  const state = String(expense?.state || "").toUpperCase();
+  const manual = source === "MANUAL"
+    || expense?.localManualMetadata != null
+    || expense?.rawData?.localManualMetadata != null;
+  if (source === "PEPPOL" && !localNote) {
+    return "Faktúra prijatá cez Peppol je nemenná. Upraviť možno iba internú poznámku.";
+  }
+  if (manual && state === "PAID") {
+    return "Zaplatenú manuálne zadanú faktúru už nemožno meniť.";
+  }
+  return "";
+}
+
+function isManuallyEnteredExpense(expense) {
+  return String(expense?.source || "").toUpperCase() === "MANUAL"
+    || expense?.localManualMetadata != null
+    || expense?.rawData?.localManualMetadata != null;
+}
+
+async function archiveExpenseAttachment(companyId, remoteId, upload) {
+  if (!upload) throw Object.assign(new Error("Vyberte PDF, JPEG alebo PNG súbor."), { status: 400 });
+  const detectedType = detectFileType(upload.buffer);
+  if (!["application/pdf", "image/jpeg", "image/png"].includes(detectedType.mimeType)) {
+    throw Object.assign(new Error("Podporované formáty sú PDF, JPEG a PNG."), { status: 400 });
+  }
+  const file = expenseArchive.archiveBuffer({ companyId, buffer: upload.buffer });
+  const existing = await expenseStore.findAttachmentByHash(companyId, file.sha256);
+  if (existing?.remoteId === remoteId) {
+    return { status: 200, duplicate: true, attachment: existing, file };
+  }
+  if (existing?.sourceType === "EMAIL" && !existing.remoteId) {
+    if (!(await expenseStore.linkAttachment(companyId, existing.id, remoteId))) {
+      throw Object.assign(new Error("E-mailovú prílohu sa nepodarilo priradiť k nákladu."), { status: 409 });
+    }
+    return {
+      status: 200,
+      linkedExisting: true,
+      attachment: (await expenseStore.listAttachmentsForExpense(companyId, remoteId))
+        .find((attachment) => attachment.id === existing.id),
+      file,
+    };
+  }
+  if (existing) {
+    throw Object.assign(
+      new Error("Rovnaký súbor je už archivovaný pri inom náklade. Skontrolujte možné duplicitné doklady."),
+      { status: 409 },
+    );
+  }
+
+  const result = await expenseStore.addLocalUploadAttachment({
+    companyId,
+    remoteId,
+    filename: safeFileName(upload.originalname || "doklad.pdf"),
+    file,
+  });
+  return {
+    status: result.created ? 201 : 200,
+    duplicate: !result.created,
+    attachment: (await expenseStore.listAttachmentsForExpense(companyId, remoteId))
+      .find((attachment) => attachment.id === result.id),
+    file,
+  };
 }
 
 app.get("/api/expenses", async (req, res) => {
@@ -2225,6 +2569,450 @@ app.get("/api/expenses", async (req, res) => {
   }
 });
 
+app.post("/api/expenses/manual", async (req, res) => {
+  try {
+    const companyId = requireExpenseCompanyId(req.body?.companyId);
+    await requireExpenseCompanyAccess(req, companyId);
+    const company = await appDataStore.getCompany(companyId);
+    const remoteId = req.body?.draftId
+      ? requireExpenseRemoteId(req.body.draftId)
+      : crypto.randomBytes(12).toString("hex");
+    const clients = await appDataStore.getClients();
+    const supplierContact = findAccessibleExpenseSupplier(
+      clients,
+      req,
+      companyId,
+      req.body?.supplierContactId,
+    );
+    if (!supplierContact) {
+      return res.status(400).json({ error: "Vybraný dodávateľ nie je dostupný pre túto firmu." });
+    }
+    let expense;
+    try {
+      expense = normalizeManualExpenseInput({
+        ...req.body,
+        supplier: expenseSupplierDataFromContact(supplierContact),
+      }, { companyId, remoteId, company });
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+    if (req.body.localNote != null
+      && (typeof req.body.localNote !== "string" || req.body.localNote.length > 5000)) {
+      return res.status(400).json({ error: "Poznámka môže mať najviac 5 000 znakov." });
+    }
+    const result = await withManualExpenseLock(companyId, async () => {
+      const expenses = await expenseStore.listRemoteExpenses(companyId);
+      const existing = await expenseStore.getRemoteExpense(companyId, remoteId);
+      if (existing && !existing.localOnly) return { conflict: true };
+      if (findDuplicateExpense(expenses, expense, remoteId)) return { duplicate: true };
+      await expenseStore.upsertRemoteExpenses(companyId, [expense], {
+        localNotes: typeof req.body.localNote === "string"
+          ? { [remoteId]: req.body.localNote }
+          : {},
+      });
+      await expenseStore.setRemoteExpenseSupplierOverride(companyId, remoteId, {
+        id: supplierContact.id,
+        name: supplierContact.name || "",
+        ico: supplierContact.ico || "",
+        dic: supplierContact.dic || "",
+      });
+      return {
+        created: !existing,
+        expense: await expenseStore.getRemoteExpense(companyId, remoteId),
+      };
+    });
+    if (result.duplicate) {
+      return res.status(409).json({
+        error: "Faktúra s rovnakým číslom od tohto dodávateľa už v systéme existuje.",
+      });
+    }
+    if (result.conflict) {
+      return res.status(409).json({ error: "Toto ID už patrí synchronizovanému nákladu." });
+    }
+    res.status(result.created ? 201 : 200).json({ expense: result.expense });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.get("/api/expenses/manual/suppliers", async (req, res) => {
+  try {
+    const companyId = requireExpenseCompanyId(req.query.companyId);
+    await requireExpenseCompanyAccess(req, companyId);
+    const allowedCompanyIds = isAdminRequest(req)
+      ? [companyId]
+      : getUserCompanyIds(req.session.user, runtimeSettings);
+    const clients = await appDataStore.getClients();
+    const suppliers = clients
+      .filter((client) => Array.isArray(client.roles)
+        && client.roles.includes("supplier")
+        && canAccessClient(client, allowedCompanyIds)
+        && (!Array.isArray(client.allowedCompanies)
+          || client.allowedCompanies.length === 0
+          || client.allowedCompanies.map(String).includes(companyId)))
+      .map((client) => ({
+        id: String(client.id),
+        name: String(client.name || ""),
+        ico: String(client.ico || ""),
+        dic: String(client.dic || ""),
+        icDph: String(client.icDph || ""),
+        address: String(client.address || ""),
+        city: String(client.city || ""),
+        postalCode: String(client.zip || ""),
+        email: String(client.email || ""),
+        iban: String(client.iban || ""),
+        remoteSupplierId: String(client.fakturujIds?.[companyId]?.supplier || ""),
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name, "sk"));
+    res.json({ suppliers });
+  } catch (error) {
+    res.status(error.status || error.response?.status || 500).json({ error: error.message });
+  }
+});
+
+app.post("/api/expenses/manual/contacts", async (req, res) => {
+  try {
+    const companyId = requireExpenseCompanyId(req.body?.companyId);
+    await requireExpenseCompanyAccess(req, companyId);
+    const source = req.body || {};
+    const name = typeof source.name === "string" ? source.name.trim() : "";
+    const roles = Array.isArray(source.roles)
+      ? [...new Set(source.roles.filter((role) => ["client", "supplier"].includes(role)))]
+      : [];
+    if (!name || name.length > 255) {
+      return res.status(400).json({ error: "Názov kontaktu je povinný a môže mať najviac 255 znakov." });
+    }
+    if (!roles.length) {
+      return res.status(400).json({ error: "Vyberte aspoň jednu rolu: klient alebo dodávateľ." });
+    }
+    if (source.allowedCompanies != null && !Array.isArray(source.allowedCompanies)) {
+      return res.status(400).json({ error: "Priradenie kontaktu k firmám nemá platný formát." });
+    }
+    const requestedCompanies = normalizeCompanyIds(source.allowedCompanies);
+    const accessibleCompanies = isAdminRequest(req)
+      ? (await appDataStore.getCompanies()).map((company) => String(company.id))
+      : getUserCompanyIds(req.session.user, runtimeSettings);
+    if (requestedCompanies.some((id) => !accessibleCompanies.includes(id))) {
+      return res.status(403).json({ error: "Kontakt možno priradiť iba k firmám, ku ktorým máte prístup." });
+    }
+    const fields = {
+      ico: 32, dic: 32, icDph: 32, address: 512, city: 255, zip: 32,
+      country: 100, email: 320, phone: 64, iban: 42, swift: 32,
+      defaultNote: 5000, internalNote: 5000, finalName: 255, finalAddress: 512,
+      finalCity: 255, finalZip: 32,
+    };
+    const contact = {
+      id: crypto.randomBytes(12).toString("hex"),
+      name,
+      roles,
+      allowedCompanies: requestedCompanies.length
+        ? requestedCompanies
+        : isAdminRequest(req) ? [] : [companyId],
+      country: "Slovensko",
+    };
+    for (const [field, maxLength] of Object.entries(fields)) {
+      const value = source[field] == null ? "" : source[field];
+      if (typeof value !== "string" || value.length > maxLength) {
+        return res.status(400).json({ error: `Pole kontaktu ${field} má neplatnú hodnotu.` });
+      }
+      if (value) contact[field] = value.trim();
+    }
+    await appDataStore.saveClient(contact);
+    res.status(201).json({ success: true, client: contact });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.post("/api/expenses/manual/send", receiveExpenseAttachmentUpload, async (req, res) => {
+  let companyId = "";
+  let draftId = "";
+  let remoteId = "";
+  let createdThisRequest = false;
+  let outcomeUnknown = false;
+  try {
+    let body;
+    try {
+      body = JSON.parse(req.body?.payload || "");
+    } catch {
+      return res.status(400).json({ error: "Údaje faktúry nemajú platný formát." });
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return res.status(400).json({ error: "Údaje faktúry nemajú platný formát." });
+    }
+    companyId = requireExpenseCompanyId(body.companyId);
+    const apiConfig = await requireExpenseAccess(req, companyId);
+    const company = await appDataStore.getCompany(companyId);
+    draftId = requireExpenseRemoteId(body.draftId);
+    if (typeof body.supplierContactId !== "string" || !body.supplierContactId.trim()) {
+      return res.status(400).json({ error: "Vyberte dodávateľa z kontaktov." });
+    }
+    if (body.localNote != null
+      && (typeof body.localNote !== "string" || body.localNote.length > 5000)) {
+      return res.status(400).json({ error: "Poznámka môže mať najviac 5 000 znakov." });
+    }
+
+    const clients = await appDataStore.getClients();
+    const supplierContact = findAccessibleExpenseSupplier(clients, req, companyId, body.supplierContactId);
+    if (!supplierContact) {
+      return res.status(400).json({ error: "Vybraný dodávateľ nie je dostupný pre túto firmu." });
+    }
+    const supplierData = expenseSupplierDataFromContact(supplierContact);
+    let expense;
+    try {
+      expense = normalizeManualExpenseInput(
+        { ...body, supplier: supplierData },
+        { companyId, remoteId: draftId, company },
+      );
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+    const detectedReceiptType = req.file ? detectFileType(req.file.buffer) : null;
+    if (detectedReceiptType
+      && !["application/pdf", "image/jpeg", "image/png"].includes(detectedReceiptType.mimeType)) {
+      return res.status(400).json({ error: "Podporované formáty sú PDF, JPEG a PNG." });
+    }
+    const initialSubmission = await expenseStore.getManualExpenseSubmission(companyId, draftId);
+    if (!initialSubmission || initialSubmission.status === "FAILED") {
+      const localExpenses = await expenseStore.listRemoteExpenses(companyId);
+        if (findDuplicateExpense(localExpenses, expense, draftId)) {
+        return res.status(409).json({
+          error: "Faktúra s rovnakým číslom od tohto dodávateľa už v systéme existuje.",
+        });
+      }
+    }
+    const result = await withManualExpenseLock(companyId, async () => {
+      let submission = await expenseStore.getManualExpenseSubmission(companyId, draftId);
+      if (submission?.status === "PENDING") {
+        outcomeUnknown = true;
+        throw Object.assign(
+          new Error("Výsledok predchádzajúceho odoslania nie je potvrdený. Overte náklad vo Fakturuj.si pred ďalším pokusom."),
+          { status: 409 },
+        );
+      }
+      const { contact: linkedSupplierContact, supplier } = await ensureFakturujSupplierContact({
+        apiConfig,
+        companyId,
+        contact: supplierContact,
+        getClients: () => appDataStore.getClients(),
+        saveClient: (client) => appDataStore.saveClient(client),
+      });
+      const remotePayload = buildFakturujExpensePayload(expense.rawData, {
+        fakturujCompanyId: apiConfig.fakturujCompanyId,
+        supplierId: supplier.id,
+      });
+      const requestHash = crypto.createHash("sha256")
+        .update(JSON.stringify({
+          payload: remotePayload,
+          paymentMethod: expense.rawData.paymentMethod || "",
+          paidAt: expense.paidAt,
+        }))
+        .digest("hex");
+      if (submission?.status === "PENDING") {
+        outcomeUnknown = true;
+        if (submission.requestHash !== requestHash) {
+          throw Object.assign(
+            new Error("Údaje rozpracovanej faktúry sa po nejednoznačnom odoslaní zmenili. Overte pôvodný náklad vo Fakturuj.si."),
+            { status: 409, outcomeUnknown: true },
+          );
+        }
+        const remoteExpenses = await fetchAllExpenses({ apiConfig, companyId });
+        await expenseStore.upsertRemoteExpenses(companyId, remoteExpenses);
+        const matchingExpenses = remoteExpenses.filter((candidate) =>
+          String(candidate.rawData?.supplierId || candidate.rawData?.supplier?._id || "")
+            === String(supplier.id)
+          && String(candidate.supplierInvoiceNumber || "").trim().toUpperCase()
+            === expense.supplierInvoiceNumber.trim().toUpperCase()
+          && String(candidate.name || "") === expense.name
+          && Number(candidate.price) === Number(expense.price)
+          && String(candidate.currency || "").toUpperCase() === expense.currency,
+        );
+        if (matchingExpenses.length !== 1) {
+          throw Object.assign(
+            new Error("Výsledok predchádzajúceho odoslania ešte nemožno potvrdiť. Skontrolujte náklad vo Fakturuj.si a skúste overenie neskôr."),
+            { status: 409, outcomeUnknown: true },
+          );
+        }
+        remoteId = matchingExpenses[0].remoteId;
+        await expenseStore.updateManualExpenseSubmission(companyId, draftId, {
+          status: "CREATED",
+          requestHash,
+          remoteId,
+          lastError: null,
+        });
+        submission = { ...submission, status: "CREATED", requestHash, remoteId };
+        outcomeUnknown = false;
+      }
+      if (submission?.status === "CREATED") {
+        if (submission.requestHash !== requestHash) {
+          throw Object.assign(
+            new Error("Táto rozpracovaná faktúra už bola vytvorená. Upravte ju v detaile nákladu, aby nevznikla duplicita."),
+            { status: 409 },
+          );
+        }
+        remoteId = submission.remoteId;
+      } else {
+        if (req.file) {
+          const receiptHash = crypto.createHash("sha256").update(req.file.buffer).digest("hex");
+          const existingReceipt = await expenseStore.findAttachmentByHash(companyId, receiptHash);
+          if (existingReceipt
+            && existingReceipt.remoteId !== draftId
+            && !(existingReceipt.sourceType === "EMAIL" && !existingReceipt.remoteId)) {
+            throw Object.assign(
+              new Error("Rovnaký súbor je už archivovaný pri inom náklade. Skontrolujte možné duplicitné doklady."),
+              { status: 409 },
+            );
+          }
+        }
+        const remoteExpenses = await fetchAllExpenses({ apiConfig, companyId });
+        await expenseStore.upsertRemoteExpenses(companyId, remoteExpenses);
+        const candidate = {
+          ...expense,
+          rawData: { ...expense.rawData, supplierId: supplier.id },
+        };
+        const existingExpenses = await expenseStore.listRemoteExpenses(companyId);
+        if (findDuplicateExpense([...remoteExpenses, ...existingExpenses], candidate, draftId)) {
+          throw Object.assign(
+            new Error("Faktúra s rovnakým číslom od tohto dodávateľa už vo Fakturuj.si alebo v systéme existuje."),
+            { status: 409 },
+          );
+        }
+        if (!submission) {
+          await expenseStore.createManualExpenseSubmission(companyId, draftId, requestHash);
+        } else {
+          await expenseStore.updateManualExpenseSubmission(companyId, draftId, {
+            status: "PENDING",
+            requestHash,
+            lastError: null,
+          });
+        }
+        try {
+          const created = await createFakturujExpense({
+            apiConfig,
+            payload: remotePayload,
+          });
+          remoteId = created.id;
+          createdThisRequest = true;
+          await expenseStore.updateManualExpenseSubmission(companyId, draftId, {
+            status: "CREATED",
+            requestHash,
+            remoteId,
+            lastError: null,
+          });
+        } catch (error) {
+          outcomeUnknown = Boolean(error.remoteOutcomeUnknown);
+          if (!error.remoteOutcomeUnknown && (error.status || 500) < 500) {
+            await expenseStore.updateManualExpenseSubmission(companyId, draftId, {
+              status: "FAILED",
+              requestHash,
+              lastError: error.message,
+            });
+          }
+          throw error;
+        }
+      }
+
+      if (expense.rawData.paymentMethod) {
+        await patchFakturujExpense({
+          apiConfig,
+          expenseId: remoteId,
+          changes: { paymentMethod: expense.rawData.paymentMethod },
+        });
+      }
+      if (expense.state === "PAID") {
+        await patchExpenseState({
+          apiConfig,
+          expenseId: remoteId,
+          state: "PAID",
+          paidAt: expense.paidAt,
+        });
+      }
+      const remoteDetail = await fetchExpenseDetail({ apiConfig, expenseId: remoteId });
+      const syncedAt = new Date().toISOString();
+      const normalized = normalizeExpense(remoteDetail, companyId, syncedAt);
+      const localMetadata = {
+        ...(expense.rawData.category ? { category: expense.rawData.category } : {}),
+        ...(expense.rawData.costCenter ? { costCenter: expense.rawData.costCenter } : {}),
+      };
+      const storedExpense = {
+        ...normalized,
+        source: "MANUAL",
+        rawData: {
+          ...normalized.rawData,
+          ...localMetadata,
+          localManualMetadata: localMetadata,
+        },
+      };
+      await expenseStore.upsertRemoteExpenses(companyId, [storedExpense], {
+        localNotes: { [remoteId]: body.localNote || "" },
+        replaceLocalIds: { [remoteId]: draftId },
+      });
+      await expenseStore.setRemoteExpenseSupplierOverride(companyId, remoteId, {
+        id: supplier.id,
+        name: linkedSupplierContact.name || supplier.name,
+        ico: linkedSupplierContact.ico || supplier.ico,
+        dic: linkedSupplierContact.dic || supplier.dic,
+      });
+      await expenseStore.setLocalExpenseNote(companyId, remoteId, body.localNote || "");
+
+      const currentSubmission = await expenseStore.getManualExpenseSubmission(companyId, draftId);
+      if (req.file) {
+        const archivedFile = expenseArchive.archiveBuffer({
+          companyId,
+          buffer: req.file.buffer,
+        });
+        if (currentSubmission.receiptHash && currentSubmission.receiptHash !== archivedFile.sha256) {
+          throw Object.assign(
+            new Error("Pre túto rozpracovanú faktúru už bol zvolený iný súbor. Pokračujte s pôvodnou prílohou."),
+            { status: 409 },
+          );
+        }
+        await archiveExpenseAttachment(companyId, remoteId, req.file);
+        if (!await expenseStore.recordManualExpenseReceipt(
+          companyId,
+          draftId,
+          archivedFile.sha256,
+        )) {
+          throw Object.assign(new Error("Prílohu sa nepodarilo priradiť k odoslaniu faktúry."), { status: 409 });
+        }
+        if (!currentSubmission.receiptUploaded) {
+          await attachExpenseReceipt({
+            apiConfig,
+            expenseId: remoteId,
+            buffer: req.file.buffer,
+            filename: safeFileName(req.file.originalname || "doklad.pdf"),
+            contentType: detectedReceiptType.mimeType,
+          });
+          await expenseStore.recordManualExpenseReceipt(
+            companyId,
+            draftId,
+            archivedFile.sha256,
+            true,
+          );
+        }
+      } else if (currentSubmission.receiptHash && !currentSubmission.receiptUploaded) {
+        throw Object.assign(
+          new Error("Predchádzajúce nahratie prílohy nie je potvrdené. Vyberte znovu ten istý súbor."),
+          { status: 409 },
+        );
+      }
+      return {
+        expense: await expenseStore.getRemoteExpense(companyId, remoteId),
+        attachments: await expenseStore.listAttachmentsForExpense(companyId, remoteId),
+      };
+    });
+    res.status(createdThisRequest ? 201 : 200).json({ success: true, remoteId, ...result });
+  } catch (error) {
+    const status = error.status || error.response?.status || 500;
+    outcomeUnknown ||= Boolean(error.remoteOutcomeUnknown || error.outcomeUnknown);
+    res.status(status).json({
+      error: error.message,
+      outcomeUnknown,
+      ...(remoteId ? { remoteId } : {}),
+    });
+  }
+});
+
 app.get("/api/expenses/suppliers", async (req, res) => {
   try {
     const companyId = requireExpenseCompanyId(req.query.companyId);
@@ -2239,13 +3027,22 @@ app.get("/api/expenses/suppliers", async (req, res) => {
 app.get("/api/expenses/:remoteId", async (req, res) => {
   try {
     const companyId = requireExpenseCompanyId(req.query.companyId);
-    const apiConfig = await requireExpenseAccess(req, companyId);
+    if (!hasCompanyAccess(req, companyId)) {
+      return res.status(403).json({ error: "K nákladom tejto firmy nemáte prístup." });
+    }
+    if (!(await appDataStore.getCompany(companyId))) {
+      return res.status(404).json({ error: "Firma sa nenašla." });
+    }
     const remoteId = requireExpenseRemoteId(req.params.remoteId);
     const cachedExpense = await expenseStore.getRemoteExpense(companyId, remoteId);
     if (!cachedExpense) return res.status(404).json({ error: "Náklad sa nenašiel." });
+    if (cachedExpense.localOnly) {
+      return res.json({ expense: cachedExpense, cached: false });
+    }
     if (cachedExpense.remoteDeletedAt) {
       return res.json({ expense: cachedExpense, cached: true });
     }
+    const apiConfig = await requireExpenseAccess(req, companyId);
     const expense = await fetchExpenseDetail({ apiConfig, expenseId: remoteId });
     await expenseStore.upsertRemoteExpenses(companyId, [
       normalizeExpense(expense, companyId, new Date().toISOString()),
@@ -2256,6 +3053,7 @@ app.get("/api/expenses/:remoteId", async (req, res) => {
         companyId,
         remoteId,
         localSupplierOverride: cachedExpense.localSupplierOverride,
+        localNote: cachedExpense.localNote,
       },
       cached: false,
     });
@@ -2264,49 +3062,165 @@ app.get("/api/expenses/:remoteId", async (req, res) => {
   }
 });
 
+app.patch("/api/expenses/:remoteId/local-note", async (req, res) => {
+  try {
+    const companyId = requireExpenseCompanyId(req.body?.companyId);
+    if (!hasCompanyAccess(req, companyId)) {
+      return res.status(403).json({ error: "K nákladom tejto firmy nemáte prístup." });
+    }
+    const remoteId = requireExpenseRemoteId(req.params.remoteId);
+    if (typeof req.body?.note !== "string" || req.body.note.length > 5000) {
+      return res.status(400).json({ error: "Poznámka musí byť text s dĺžkou najviac 5 000 znakov." });
+    }
+    const cachedExpense = await expenseStore.getRemoteExpense(companyId, remoteId);
+    if (!cachedExpense) return res.status(404).json({ error: "Náklad sa nenašiel." });
+    const saveNote = async () => {
+      const current = await expenseStore.getRemoteExpense(companyId, remoteId);
+      if (!current) throw Object.assign(new Error("Náklad sa nenašiel."), { status: 404 });
+      const lockReason = expenseMutationLockReason(current, { localNote: true });
+      if (lockReason) throw Object.assign(new Error(lockReason), { status: 409 });
+      await expenseStore.setLocalExpenseNote(companyId, remoteId, req.body.note);
+    };
+    if (isManuallyEnteredExpense(cachedExpense)) {
+      await withManualExpenseLock(companyId, saveNote);
+    } else {
+      await saveNote();
+    }
+    res.json({ success: true, localNote: req.body.note });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
 app.patch("/api/expenses/:remoteId/state", async (req, res) => {
   try {
     const companyId = requireExpenseCompanyId(req.body?.companyId);
-    const apiConfig = await requireExpenseAccess(req, companyId);
+    if (!hasCompanyAccess(req, companyId)) {
+      return res.status(403).json({ error: "K nákladom tejto firmy nemáte prístup." });
+    }
+    if (!(await appDataStore.getCompany(companyId))) {
+      return res.status(404).json({ error: "Firma sa nenašla." });
+    }
     const remoteId = requireExpenseRemoteId(req.params.remoteId);
     const cachedExpense = await expenseStore.getRemoteExpense(companyId, remoteId);
     if (!cachedExpense) return res.status(404).json({ error: "Náklad sa nenašiel." });
-    if (cachedExpense.remoteDeletedAt) {
-      return res.status(409).json({ error: "Náklad už bol odstránený z Fakturuj.si." });
-    }
-
     const state = req.body?.state;
-    if (!["NOT_PAID", "PAID"].includes(state)) {
-      return res.status(400).json({ error: "Stav musí byť NOT_PAID alebo PAID." });
+    if (!["NOT_PAID", "PARTIALLY_PAID", "PAID"].includes(state)) {
+      return res.status(400).json({ error: "Stav musí byť NOT_PAID, PARTIALLY_PAID alebo PAID." });
     }
     if (req.body.paidAt != null
       && (!Number.isSafeInteger(req.body.paidAt) || req.body.paidAt < 0)) {
       return res.status(400).json({ error: "Dátum úhrady nemá platný formát." });
     }
     const paidAt = state === "PAID" ? req.body.paidAt ?? Date.now() : null;
-    const result = await patchExpenseState({
-      apiConfig,
-      expenseId: remoteId,
-      state,
-      paidAt,
-    });
+    const updateState = async () => {
+      const current = await expenseStore.getRemoteExpense(companyId, remoteId);
+      if (!current) throw Object.assign(new Error("Náklad sa nenašiel."), { status: 404 });
+      if (current.remoteDeletedAt) {
+        throw Object.assign(new Error("Náklad už bol odstránený z Fakturuj.si."), { status: 409 });
+      }
+      const lockReason = expenseMutationLockReason(current);
+      if (lockReason) throw Object.assign(new Error(lockReason), { status: 409 });
+      if (current.localOnly) {
+        await expenseStore.updateRemoteExpenseState(companyId, remoteId, state, paidAt);
+        return { ...current, state, paidAt };
+      }
+      const apiConfig = await requireExpenseAccess(req, companyId);
+      const result = await patchExpenseState({
+        apiConfig,
+        expenseId: remoteId,
+        state,
+        paidAt,
+      });
 
+      try {
+        await expenseStore.updateRemoteExpenseState(companyId, remoteId, result.state, paidAt);
+      } catch (error) {
+        console.error(`Stav nákladu ${remoteId} sa zmenil vo Fakturuj.si, ale lokálna kópia sa neaktualizovala: ${error.message}`);
+        throw Object.assign(
+          new Error("Stav sa zmenil vo Fakturuj.si, ale lokálnu kópiu sa nepodarilo aktualizovať. Spustite synchronizáciu."),
+          { status: 500 },
+        );
+      }
+      return { ...current, state: result.state, paidAt };
+    };
+    const expense = isManuallyEnteredExpense(cachedExpense)
+      ? await withManualExpenseLock(companyId, updateState)
+      : await updateState();
+    res.json({ expense });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.patch("/api/expenses/:remoteId/manual", async (req, res) => {
+  try {
+    const companyId = requireExpenseCompanyId(req.body?.companyId);
+    if (!hasCompanyAccess(req, companyId)) {
+      return res.status(403).json({ error: "K nákladom tejto firmy nemáte prístup." });
+    }
+    const company = await appDataStore.getCompany(companyId);
+    if (!company) return res.status(404).json({ error: "Firma sa nenašla." });
+    const remoteId = requireExpenseRemoteId(req.params.remoteId);
+    const cachedExpense = await expenseStore.getRemoteExpense(companyId, remoteId);
+    if (!cachedExpense || !cachedExpense.localOnly) {
+      return res.status(404).json({ error: "Manuálne zadaná faktúra sa nenašla." });
+    }
+    let supplierContact = null;
+    if (typeof req.body.supplierContactId === "string" && req.body.supplierContactId.trim()) {
+      supplierContact = findAccessibleExpenseSupplier(
+        await appDataStore.getClients(),
+        req,
+        companyId,
+        req.body.supplierContactId,
+      );
+      if (!supplierContact) {
+        return res.status(400).json({ error: "Vybraný dodávateľ nie je dostupný pre túto firmu." });
+      }
+    }
+    let expense;
     try {
-      await expenseStore.updateRemoteExpenseState(companyId, remoteId, result.state, paidAt);
+      expense = normalizeManualExpenseInput({
+        ...req.body,
+        ...(supplierContact ? { supplier: expenseSupplierDataFromContact(supplierContact) } : {}),
+      }, { companyId, remoteId, company });
     } catch (error) {
-      console.error(`Stav nákladu ${remoteId} sa zmenil vo Fakturuj.si, ale lokálna kópia sa neaktualizovala: ${error.message}`);
-      return res.status(500).json({
-        error: "Stav sa zmenil vo Fakturuj.si, ale lokálnu kópiu sa nepodarilo aktualizovať. Spustite synchronizáciu.",
+      return res.status(400).json({ error: error.message });
+    }
+    if (req.body.localNote != null
+      && (typeof req.body.localNote !== "string" || req.body.localNote.length > 5000)) {
+      return res.status(400).json({ error: "Poznámka môže mať najviac 5 000 znakov." });
+    }
+    const result = await withManualExpenseLock(companyId, async () => {
+      const current = await expenseStore.getRemoteExpense(companyId, remoteId);
+      if (!current || !current.localOnly) {
+        throw Object.assign(new Error("Manuálne zadaná faktúra sa nenašla."), { status: 404 });
+      }
+      const lockReason = expenseMutationLockReason(current);
+      if (lockReason) throw Object.assign(new Error(lockReason), { status: 409 });
+      const expenses = await expenseStore.listRemoteExpenses(companyId);
+      if (findDuplicateExpense(expenses, expense, remoteId)) return { duplicate: true };
+      await expenseStore.upsertRemoteExpenses(companyId, [expense], {
+        localNotes: typeof req.body.localNote === "string"
+          ? { [remoteId]: req.body.localNote }
+          : {},
+      });
+      if (supplierContact) {
+        await expenseStore.setRemoteExpenseSupplierOverride(companyId, remoteId, {
+          id: supplierContact.id,
+          name: supplierContact.name || "",
+          ico: supplierContact.ico || "",
+          dic: supplierContact.dic || "",
+        });
+      }
+      return { expense: await expenseStore.getRemoteExpense(companyId, remoteId) };
+    });
+    if (result.duplicate) {
+      return res.status(409).json({
+        error: "Faktúra s rovnakým číslom od tohto dodávateľa už v systéme existuje.",
       });
     }
-
-    res.json({
-      expense: {
-        ...cachedExpense,
-        state: result.state,
-        paidAt,
-      },
-    });
+    res.json({ expense: result.expense });
   } catch (error) {
     res.status(error.status || 500).json({ error: error.message });
   }
@@ -2319,6 +3233,8 @@ app.patch("/api/expenses/:remoteId", async (req, res) => {
     const remoteId = requireExpenseRemoteId(req.params.remoteId);
     const cachedExpense = await expenseStore.getRemoteExpense(companyId, remoteId);
     if (!cachedExpense) return res.status(404).json({ error: "Náklad sa nenašiel." });
+    const lockReason = expenseMutationLockReason(cachedExpense);
+    if (lockReason) return res.status(409).json({ error: lockReason });
     if (cachedExpense.remoteDeletedAt) {
       return res.status(409).json({ error: "Náklad už bol odstránený z Fakturuj.si." });
     }
@@ -2339,37 +3255,138 @@ app.patch("/api/expenses/:remoteId", async (req, res) => {
         }
       }
     }
-    const expense = await patchFakturujExpense({
-      apiConfig,
-      expenseId: remoteId,
-      changes,
-    });
-    try {
-      await expenseStore.upsertRemoteExpenses(companyId, [
-        normalizeExpense(expense, companyId, new Date().toISOString()),
-      ]);
-      if (changedSupplier) {
-        if (supplierOverride) {
-          await expenseStore.setRemoteExpenseSupplierOverride(companyId, remoteId, supplierOverride);
-        } else {
-          await expenseStore.clearRemoteExpenseSupplierOverride(companyId, remoteId);
-        }
+    const applyChanges = async () => {
+      const current = await expenseStore.getRemoteExpense(companyId, remoteId);
+      if (!current) throw Object.assign(new Error("Náklad sa nenašiel."), { status: 404 });
+      const currentLockReason = expenseMutationLockReason(current);
+      if (currentLockReason) throw Object.assign(new Error(currentLockReason), { status: 409 });
+      if (current.remoteDeletedAt) {
+        throw Object.assign(new Error("Náklad už bol odstránený z Fakturuj.si."), { status: 409 });
       }
-    } catch (error) {
-      console.error(`Náklad ${remoteId} sa upravil vo Fakturuj.si, ale lokálna kópia sa neaktualizovala: ${error.message}`);
-      return res.status(500).json({
-        error: "Náklad sa upravil vo Fakturuj.si, ale lokálnu kópiu sa nepodarilo aktualizovať. Spustite synchronizáciu.",
+      const expense = await patchFakturujExpense({
+        apiConfig,
+        expenseId: remoteId,
+        changes,
       });
-    }
-    res.json({
-      expense: {
+      try {
+        await expenseStore.upsertRemoteExpenses(companyId, [
+          normalizeExpense(expense, companyId, new Date().toISOString()),
+        ]);
+        if (changedSupplier) {
+          if (supplierOverride) {
+            await expenseStore.setRemoteExpenseSupplierOverride(companyId, remoteId, supplierOverride);
+          } else {
+            await expenseStore.clearRemoteExpenseSupplierOverride(companyId, remoteId);
+          }
+        }
+      } catch (error) {
+        console.error(`Náklad ${remoteId} sa upravil vo Fakturuj.si, ale lokálna kópia sa neaktualizovala: ${error.message}`);
+        throw Object.assign(
+          new Error("Náklad sa upravil vo Fakturuj.si, ale lokálnu kópiu sa nepodarilo aktualizovať. Spustite synchronizáciu."),
+          { status: 500 },
+        );
+      }
+      return {
         ...expense,
         companyId,
         remoteId,
         localSupplierOverride: supplierOverride,
-      },
-    });
+      };
+    };
+    const expense = isManuallyEnteredExpense(cachedExpense)
+      ? await withManualExpenseLock(companyId, applyChanges)
+      : await applyChanges();
+    res.json({ expense });
   } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.post("/api/expenses/:remoteId/attachments", receiveExpenseAttachmentUpload, async (req, res) => {
+  try {
+    const companyId = requireExpenseCompanyId(req.query.companyId);
+    if (!hasCompanyAccess(req, companyId)) {
+      return res.status(403).json({ error: "K nákladom tejto firmy nemáte prístup." });
+    }
+    const remoteId = requireExpenseRemoteId(req.params.remoteId);
+    if (!(await expenseStore.getRemoteExpense(companyId, remoteId))) {
+      return res.status(404).json({ error: "Náklad sa nenašiel." });
+    }
+    const { status, file, ...result } = await archiveExpenseAttachment(companyId, remoteId, req.file);
+    res.status(status).json({ success: true, ...result });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.get("/api/expenses/:remoteId/peppol/preview", async (req, res) => {
+  try {
+    const companyId = requireExpenseCompanyId(req.query.companyId);
+    if (!hasCompanyAccess(req, companyId)) {
+      return res.status(403).json({ error: "K nákladom tejto firmy nemáte prístup." });
+    }
+    const remoteId = requireExpenseRemoteId(req.params.remoteId);
+    if (!(await expenseStore.getRemoteExpense(companyId, remoteId))) {
+      return res.status(404).json({ error: "Náklad sa nenašiel." });
+    }
+    const attachments = await expenseStore.listExpenseArchiveEntries(companyId, remoteId);
+    const xmlAttachment = attachments.find((attachment) => attachment.sourceType === "PEPPOL_XML");
+    if (!xmlAttachment) {
+      return res.status(404).json({ error: "K nákladu nie je lokálne archivované Peppol XML." });
+    }
+    const filePath = expenseArchive.resolveArchivePath(xmlAttachment.relativePath);
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: "Archivovaný Peppol XML súbor sa nenašiel." });
+    }
+    let preview;
+    try {
+      preview = parseExpenseUbl(fs.readFileSync(filePath, "utf8"));
+    } catch (error) {
+      return res.status(422).json({ error: error.message });
+    }
+    res.json({ preview });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message });
+  }
+});
+
+app.get("/api/expenses/:remoteId/attachments.zip", async (req, res) => {
+  try {
+    const companyId = requireExpenseCompanyId(req.query.companyId);
+    if (!hasCompanyAccess(req, companyId)) {
+      return res.status(403).json({ error: "K nákladom tejto firmy nemáte prístup." });
+    }
+    const remoteId = requireExpenseRemoteId(req.params.remoteId);
+    if (!(await expenseStore.getRemoteExpense(companyId, remoteId))) {
+      return res.status(404).json({ error: "Náklad sa nenašiel." });
+    }
+    const attachments = await expenseStore.listExpenseArchiveEntries(companyId, remoteId);
+    if (attachments.length === 0) {
+      return res.status(404).json({ error: "K nákladu nie sú archivované žiadne prílohy." });
+    }
+    const archiveEntries = attachments.map((attachment, index) => {
+      const filePath = expenseArchive.resolveArchivePath(attachment.relativePath);
+      if (!fs.existsSync(filePath)) {
+        throw Object.assign(new Error(`Archivovaný súbor ${attachment.filename} sa nenašiel.`), { status: 404 });
+      }
+      return {
+        filePath,
+        archiveName: `${String(index + 1).padStart(2, "0")}-${safeFileName(attachment.filename)}`,
+      };
+    });
+
+    const zipFile = new yazl.ZipFile();
+    archiveEntries.forEach(({ filePath, archiveName }) => zipFile.addFile(filePath, archiveName));
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", `attachment; filename="expense-${remoteId}-attachments.zip"`);
+    const responsePipeline = pipeline(zipFile.outputStream, res);
+    zipFile.end();
+    await responsePipeline;
+  } catch (error) {
+    if (res.headersSent) {
+      res.destroy(error);
+      return;
+    }
     res.status(error.status || 500).json({ error: error.message });
   }
 });
@@ -2377,33 +3394,13 @@ app.patch("/api/expenses/:remoteId", async (req, res) => {
 app.delete("/api/expenses/:remoteId", async (req, res) => {
   try {
     const companyId = requireExpenseCompanyId(req.body?.companyId);
-    const apiConfig = await requireExpenseAccess(req, companyId);
+    if (!hasCompanyAccess(req, companyId)) {
+      return res.status(403).json({ error: "K nákladom tejto firmy nemáte prístup." });
+    }
     const remoteId = requireExpenseRemoteId(req.params.remoteId);
     const cachedExpense = await expenseStore.getRemoteExpense(companyId, remoteId);
     if (!cachedExpense) return res.status(404).json({ error: "Náklad sa nenašiel." });
-    if (cachedExpense.remoteDeletedAt) {
-      return res.status(409).json({ error: "Náklad už bol odstránený z Fakturuj.si." });
-    }
-    if (!(await expenseStore.hasArchivedExpenseDocument(companyId, remoteId))) {
-      return res.status(409).json({
-        error: "Pred odstránením z Fakturuj.si najprv archivujte aspoň jednu prílohu nákladu lokálne.",
-      });
-    }
-
-    const remoteExpense = await fetchExpenseDetail({ apiConfig, expenseId: remoteId });
-    await expenseStore.upsertRemoteExpenses(companyId, [
-      normalizeExpense(remoteExpense, companyId, new Date().toISOString()),
-    ]);
-    await deleteFakturujExpense({ apiConfig, expenseId: remoteId });
-    try {
-      await expenseStore.markRemoteExpenseDeleted(companyId, remoteId);
-    } catch (error) {
-      console.error(`Náklad ${remoteId} sa zmazal vo Fakturuj.si, ale lokálny stav sa neuložil: ${error.message}`);
-      return res.status(500).json({
-        error: "Náklad bol odstránený z Fakturuj.si, ale stav lokálnej archivácie sa nepodarilo uložiť. Lokálna databáza zostala zachovaná.",
-      });
-    }
-    res.json({ success: true, message: "Náklad bol odstránený z Fakturuj.si. Lokálna kópia zostala zachovaná." });
+    res.status(409).json({ error: "Prijaté náklady nie je možné zmazať." });
   } catch (error) {
     res.status(error.status || 500).json({ error: error.message });
   }
@@ -2834,6 +3831,31 @@ async function getNextLocalDocumentNumber(companyId, type, issueDateStr, setting
   return numbering.formatNumber(nextNumber);
 }
 
+async function reconcileCompanyNumberCounters() {
+  const repaired = await appDataStore.reconcileNumberCountersOnce(
+    async ({ companyId, documentType, year, currentValue }) => {
+      if (!["CP", "ZP", "PP", "DP", "DDP", "DL", "OBJ"].includes(documentType)) {
+        return currentValue;
+      }
+      const companySettings = runtimeSettings.perCompany?.[companyId] || {};
+      const formatConfig = companySettings[`numbering_${documentType.toLowerCase()}`]
+        || { format: "YYCCCC" };
+      if (/M{2}|D{2}/i.test(String(formatConfig.format || ""))) {
+        return currentValue;
+      }
+      const numbering = createNumberingSequence(
+        documentType,
+        `${year}-01-01`,
+        { ...companySettings, accountingYear: year },
+      );
+      return getMaximumDocumentSequence(companyId, numbering);
+    },
+  );
+  if (repaired > 0) {
+    console.info(`Opravené číselníky firiem: zosúladených ${repaired} počítadiel s ich vlastnými dokladmi.`);
+  }
+}
+
 app.get("/api/documents/numbering/next", async (req, res) => {
   const companyId = String(req.query.companyId || "").trim();
   if (!companyId) {
@@ -3226,13 +4248,20 @@ app.post("/api/save-document", async (req, res) => {
 app.get("/api/documents", async (req, res) => {
   try {
     const yearParam = req.query.year || "all"; 
+    const requestedCompanyId = String(req.query.companyId || "").trim();
+    const isAdmin = isAdminRequest(req);
+    const allowedCompanyIds = new Set(
+      isAdmin ? [] : getUserCompanyIds(req.session.user, runtimeSettings),
+    );
+    if (requestedCompanyId && !isAdmin && !allowedCompanyIds.has(requestedCompanyId)) {
+      return res.status(403).json({ error: "K tejto firme nemáte pridelený prístup." });
+    }
     const baseDocsDir = path.join(dataDir, "documents");
     let documents = await documentStore.list(String(yearParam));
-    const filterAccessibleDocuments = (entries) => {
-      if (isAdminRequest(req)) return entries;
-      const allowedCompanyIds = new Set(getUserCompanyIds(req.session.user, runtimeSettings));
-      return entries.filter((document) => allowedCompanyIds.has(String(document.companyId)));
-    };
+    const filterAccessibleDocuments = (entries) => entries.filter((document) => (
+      (isAdmin || allowedCompanyIds.has(String(document.companyId)))
+      && (!requestedCompanyId || String(document.companyId) === requestedCompanyId)
+    ));
     if (!fs.existsSync(baseDocsDir)) return res.json(filterAccessibleDocuments(documents));
     const parser = new XMLParser();
 
@@ -5520,7 +6549,9 @@ async function startServer() {
     await appDataStore.migrateLegacyData(dataDir, defaultSettings);
     await documentStore.migrateLegacyDocumentData();
     await expenseStore.ensureSchema();
+    await helpStore.ensureSchema();
     runtimeSettings = await appDataStore.getSettings(defaultSettings);
+    await reconcileCompanyNumberCounters();
     let settingsChanged = removeLegacyMainUserSettings(runtimeSettings);
     for (const companySettings of Object.values(runtimeSettings.perCompany || {})) {
       for (const passwordField of ["smtpPass", "accountantSmtpPass", "imapPass"]) {
@@ -5533,7 +6564,7 @@ async function startServer() {
     }
     if (settingsChanged) await appDataStore.saveSettings(runtimeSettings);
   } catch (error) {
-    console.error(`Migrácia JSON údajov do MariaDB zlyhala: ${error.message}`);
+    console.error(`Inicializácia databázy zlyhala: ${error.message}`);
     throw error;
   }
 

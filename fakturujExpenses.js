@@ -1,4 +1,10 @@
 const axios = require("axios");
+const fs = require("node:fs");
+const yauzl = require("yauzl");
+const { safeFileName } = require("./expenseArchive");
+
+const MAX_PEEPPOL_PDF_SIZE = 10 * 1024 * 1024;
+const MAX_PEEPPOL_PDF_TOTAL_SIZE = 25 * 1024 * 1024;
 
 function getExpenseId(expense) {
   return String(expense?._id || expense?.id || "");
@@ -43,6 +49,97 @@ function normalizeExpense(expense, companyId, syncedAt) {
     rawData: expense,
     syncedAt,
   };
+}
+
+function extractPeppolPdfAttachments(zipBuffer) {
+  return new Promise((resolve, reject) => {
+    const pdfs = [];
+    const warnings = [];
+    let totalSize = 0;
+    let zipFile;
+
+    const fail = (error) => {
+      if (zipFile) zipFile.close();
+      reject(error);
+    };
+
+    yauzl.fromBuffer(zipBuffer, {
+      lazyEntries: true,
+      validateEntrySizes: true,
+    }, (openError, openedZip) => {
+      if (openError) {
+        reject(openError);
+        return;
+      }
+      zipFile = openedZip;
+      zipFile.on("error", fail);
+      zipFile.on("end", () => resolve({ pdfs, warnings }));
+      zipFile.on("entry", (entry) => {
+        if (entry.fileName.endsWith("/") || !/\.pdf$/i.test(entry.fileName)) {
+          zipFile.readEntry();
+          return;
+        }
+        if (entry.uncompressedSize > MAX_PEEPPOL_PDF_SIZE
+          || totalSize + entry.uncompressedSize > MAX_PEEPPOL_PDF_TOTAL_SIZE) {
+          warnings.push(`PDF príloha ${safeFileName(entry.fileName)} prekračuje limit archívu.`);
+          zipFile.readEntry();
+          return;
+        }
+
+        zipFile.openReadStream(entry, (streamError, stream) => {
+          if (streamError) {
+            fail(streamError);
+            return;
+          }
+          const chunks = [];
+          let size = 0;
+          stream.on("data", (chunk) => {
+            size += chunk.length;
+            if (size > MAX_PEEPPOL_PDF_SIZE) {
+              stream.destroy(new Error("PDF príloha prekročila bezpečnostný limit."));
+              return;
+            }
+            chunks.push(chunk);
+          });
+          stream.on("error", fail);
+          stream.on("end", () => {
+            totalSize += size;
+            pdfs.push({
+              filename: safeFileName(entry.fileName.split(/[\\/]/).pop()),
+              buffer: Buffer.concat(chunks),
+            });
+            zipFile.readEntry();
+          });
+        });
+      });
+      zipFile.readEntry();
+    });
+  });
+}
+
+async function archivePeppolPdfAttachments({ zipBuffer, companyId, expense, archive, store }) {
+  if (await store.hasRemoteAttachment(companyId, expense.remoteId, "PEPPOL_ATTACHMENT")) {
+    return { count: 0, warnings: [] };
+  }
+  const { pdfs, warnings } = await extractPeppolPdfAttachments(zipBuffer);
+  let count = 0;
+  for (const [index, pdf] of pdfs.entries()) {
+    try {
+      const file = archive.archiveBuffer({ companyId, buffer: pdf.buffer });
+      await store.addRemoteAttachment({
+        companyId,
+        remoteId: expense.remoteId,
+        sourceType: "PEPPOL_ATTACHMENT",
+        attachmentIndex: index,
+        filename: pdf.filename,
+        file,
+      });
+      count++;
+    } catch (error) {
+      warnings.push(`PDF príloha ${pdf.filename}: ${error.message}`);
+    }
+  }
+  return { count, warnings };
 }
 
 async function fetchAllExpenses({ apiConfig, companyId, request = axios.get }) {
@@ -102,7 +199,26 @@ async function syncFakturujExpenses({ apiConfig, companyId, store, archive, requ
       { format: "xml", sourceType: "PEPPOL_XML", extension: "xml" },
       { format: "zip", sourceType: "PEPPOL_ZIP", extension: "zip" },
     ]) {
-      if (await store.hasRemoteAttachment(companyId, expense.remoteId, document.sourceType)) continue;
+      if (await store.hasRemoteAttachment(companyId, expense.remoteId, document.sourceType)) {
+        if (document.format === "zip"
+          && !await store.hasRemoteAttachment(companyId, expense.remoteId, "PEPPOL_ATTACHMENT")
+          && typeof store.getRemoteAttachment === "function") {
+          try {
+            const existingZip = await store.getRemoteAttachment(companyId, expense.remoteId, "PEPPOL_ZIP");
+            if (existingZip) {
+              const zipBuffer = fs.readFileSync(archive.resolveArchivePath(existingZip.relativePath));
+              const extracted = await archivePeppolPdfAttachments({
+                zipBuffer, companyId, expense, archive, store,
+              });
+              archivedFiles += extracted.count;
+              warnings.push(...extracted.warnings.map((warning) => `Peppol ${expense.remoteId}: ${warning}`));
+            }
+          } catch (error) {
+            warnings.push(`Peppol ZIP ${expense.remoteId}: PDF prílohy sa nepodarilo spracovať (${error.message}).`);
+          }
+        }
+        continue;
+      }
       try {
         const response = await request(
           `${baseUrl}/expenses/${encodeURIComponent(expense.remoteId)}/peppol/${document.format}`,
@@ -122,6 +238,17 @@ async function syncFakturujExpenses({ apiConfig, companyId, store, archive, requ
           file,
         });
         archivedFiles++;
+        if (document.format === "zip") {
+          try {
+            const extracted = await archivePeppolPdfAttachments({
+              zipBuffer: buffer, companyId, expense, archive, store,
+            });
+            archivedFiles += extracted.count;
+            warnings.push(...extracted.warnings.map((warning) => `Peppol ${expense.remoteId}: ${warning}`));
+          } catch (error) {
+            warnings.push(`Peppol ZIP ${expense.remoteId}: PDF prílohy sa nepodarilo spracovať (${error.message}).`);
+          }
+        }
       } catch (error) {
         warnings.push(`Peppol ${document.format.toUpperCase()} ${expense.remoteId}: ${error.response?.status || error.message}`);
       }
@@ -138,6 +265,7 @@ async function syncFakturujExpenses({ apiConfig, companyId, store, archive, requ
 
 module.exports = {
   fetchAllExpenses,
+  extractPeppolPdfAttachments,
   normalizeExpense,
   normalizeEpoch,
   syncFakturujExpenses,

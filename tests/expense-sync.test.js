@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const yazl = require("yazl");
 const { createExpenseArchive, detectFileType, safeFileName } = require("../expenseArchive");
 const { fetchAllExpenses, normalizeExpense, syncFakturujExpenses } = require("../fakturujExpenses");
 const { getImapSettings, validateImapSettings } = require("../imapSettings");
@@ -166,6 +167,64 @@ test("archives original XML and ZIP for received Peppol expenses", async (t) => 
   assert.deepEqual(stored.map((attachment) => attachment.filename), ["INV-2026-10.xml", "INV-2026-10.zip"]);
   assert.equal(calls[1].options.responseType, "arraybuffer");
   assert.equal(calls[2].options.responseType, "arraybuffer");
+});
+
+test("archives PDFs embedded in the Peppol ZIP as selectable attachments", async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "peppol-pdf-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const archive = createExpenseArchive({ directory });
+  const zip = new yazl.ZipFile();
+  const zipChunks = [];
+  const zipBufferPromise = new Promise((resolve, reject) => {
+    zip.outputStream.on("data", (chunk) => zipChunks.push(chunk));
+    zip.outputStream.on("error", reject);
+    zip.outputStream.on("end", () => resolve(Buffer.concat(zipChunks)));
+  });
+  const pdf = Buffer.from("%PDF-1.4\nsupplier invoice\n");
+  zip.addBuffer(pdf, "supplier-files/invoice.pdf");
+  zip.addBuffer(Buffer.from("<manifest/>"), "manifest.xml");
+  zip.end();
+  const peppolZip = await zipBufferPromise;
+  const stored = [];
+  const expenseId = "0123456789abcdef01234567";
+
+  const result = await syncFakturujExpenses({
+    companyId: "local-firm",
+    apiConfig: {
+      url: "https://api.example.test/api/v2",
+      key: "server-secret",
+      fakturujCompanyId: "remote-company",
+    },
+    archive,
+    store: {
+      async upsertRemoteExpenses() {},
+      async hasRemoteAttachment(_companyId, _remoteId, sourceType) {
+        return stored.some((attachment) => attachment.sourceType === sourceType);
+      },
+      async addRemoteAttachment(input) { stored.push(input); },
+      async setChannelSyncResult() {},
+    },
+    request: async (url) => {
+      if (url.endsWith("/expenses")) {
+        return {
+          data: {
+            success: true,
+            totalCount: 1,
+            data: [{ _id: expenseId, source: "PEPPOL", supplierInvoiceNumber: "INV-1" }],
+          },
+        };
+      }
+      if (url.endsWith("/peppol/xml")) return { data: Buffer.from("<Invoice/>") };
+      if (url.endsWith("/peppol/zip")) return { data: peppolZip };
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+  });
+
+  const pdfAttachment = stored.find((attachment) => attachment.sourceType === "PEPPOL_ATTACHMENT");
+  assert.ok(pdfAttachment);
+  assert.equal(pdfAttachment.filename, "invoice.pdf");
+  assert.equal(fs.readFileSync(archive.resolveArchivePath(pdfAttachment.file.relativePath)).toString(), pdf.toString());
+  assert.equal(result.warnings.length, 0);
 });
 
 test("adds missing Peppol XML without downloading an already archived ZIP again", async (t) => {

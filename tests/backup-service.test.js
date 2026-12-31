@@ -191,6 +191,7 @@ const testTables = {
     { setting_key: "/topBarColor", setting_value: "#123456" },
   ],
   clients: [{ id: "shared-client", name: "Zdieľaný klient" }],
+  help_articles: [{ id: "custom-help", title: "Postup", body: "Doplnenie", is_builtin: 0 }],
 };
 
 const testColumns = {
@@ -216,6 +217,12 @@ const testColumns = {
   clients: [
     { name: "id", type: "varchar(64)" },
     { name: "name", type: "varchar(255)" },
+  ],
+  help_articles: [
+    { name: "id", type: "varchar(64)" },
+    { name: "title", type: "varchar(180)" },
+    { name: "body", type: "text" },
+    { name: "is_builtin", type: "tinyint" },
   ],
 };
 const backupEncryptionKey = "test-backup-encryption-key-with-at-least-32-characters";
@@ -331,6 +338,7 @@ test("full backup omits credentials unless explicitly selected and validates fil
     assert.equal(verified.manifest.scope, "FULL");
     assert.equal(verified.manifest.dataFiles.length, 1);
     assert.equal(verified.database.documents.rows.length, 2);
+    assert.deepEqual(verified.database.help_articles.rows, testTables.help_articles);
     const extractedDirectory = path.join(root, "extracted");
     fs.mkdirSync(extractedDirectory);
     const { database, manifest } = await extractBackupArchive(archivePath, extractedDirectory);
@@ -565,9 +573,16 @@ test("backup paths reject traversal and binary columns round-trip", () => {
     dataSize: 1,
     dataFiles: [{ path: "data/../secret", size: 1, sha256: "a".repeat(64) }],
   }), /neplatný záznam súboru/i);
-  const encoded = prepareJsonValue({ content: Buffer.from("logo") });
+  const encoded = prepareJsonValue({
+    tables: {
+      help_articles: [{ id: "help", image_data: Buffer.from("photo"), image_mime_type: "image/jpeg" }],
+      help_gallery_images: [{ id: "gallery", image_data: Buffer.from("gallery photo"), image_mime_type: "image/png" }],
+    },
+  });
   const decoded = JSON.parse(JSON.stringify(encoded), decodeJsonValue);
-  assert.deepEqual(decoded.content, Buffer.from("logo"));
+  assert.deepEqual(decoded.tables.help_articles[0].image_data, Buffer.from("photo"));
+  assert.equal(decoded.tables.help_articles[0].image_mime_type, "image/jpeg");
+  assert.deepEqual(decoded.tables.help_gallery_images[0].image_data, Buffer.from("gallery photo"));
 });
 
 test("encrypted backup rejects a wrong key and altered ciphertext", async () => {

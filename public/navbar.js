@@ -83,6 +83,8 @@ function initializeGlobalCompanySwitcher() {
     select = switcher.querySelector("select");
   }
 
+  if (select.dataset.companySelectorManaged === "true") return Promise.resolve();
+
   if (!select.dataset.companyChangeBound) {
     select.addEventListener("change", () => {
       localStorage.setItem("activeCompanyId", select.value);
@@ -92,8 +94,6 @@ function initializeGlobalCompanySwitcher() {
     });
     select.dataset.companyChangeBound = "true";
   }
-
-  if (select.dataset.companySelectorManaged === "true") return Promise.resolve();
 
   window.addEventListener("global-admin-mode-change", () => {
     void refreshGlobalCompanySwitcher(select);
@@ -179,7 +179,13 @@ function renderGlobalDrafts() {
   if (oldMenu) oldMenu.remove();
 
   const draftKeys = Object.keys(localStorage).filter(
-    (k) => (k.startsWith("draft_cp_") || k.startsWith("draft_zp_") || k.startsWith("draft_pp_")) && !k.includes("null") && !k.includes("undefined") && !k.includes("NaN")
+    (k) => (k.startsWith("draft_cp_")
+      || k.startsWith("draft_zp_")
+      || k.startsWith("draft_pp_")
+      || k.startsWith("draft_expense_"))
+      && !k.includes("null")
+      && !k.includes("undefined")
+      && !k.includes("NaN")
   );
   if (draftKeys.length === 0) return;
 
@@ -193,9 +199,10 @@ function renderGlobalDrafts() {
   content.className = "nav-dropdown-content";
 
   draftKeys.sort().reverse().forEach((key) => {
+    const isExpenseDraft = key.startsWith("draft_expense_");
     const type = key.startsWith("draft_zp_") ? "ZP" : key.startsWith("draft_pp_") ? "PP" : "CP";
     const prefix = type === "ZP" ? "draft_zp_" : type === "PP" ? "draft_pp_" : "draft_cp_";
-    const num = key.slice(prefix.length);
+    const num = isExpenseDraft ? "" : key.slice(prefix.length);
     let draft = {};
     try {
       const savedDraft = JSON.parse(localStorage.getItem(key));
@@ -208,28 +215,53 @@ function renderGlobalDrafts() {
     const item = document.createElement("div");
     item.className = "draft-menu-item";
     const link = document.createElement("a");
-    link.href = `/quotation.html?${new URLSearchParams({ draft: num, type })}`;
-    const typeLabel = type === "CP" ? "CP" : type === "ZP" ? "ZP" : "FA";
+    const typeLabel = isExpenseDraft ? "Prijatá faktúra" : type === "CP" ? "CP" : type === "ZP" ? "ZP" : "FA";
+    if (isExpenseDraft) {
+      link.href = `/dashboard.html?${new URLSearchParams({
+        expenseDraft: key,
+        tab: "expenses",
+        companyId: String(draft.companyId || ""),
+      })}`;
+    } else {
+      link.href = `/quotation.html?${new URLSearchParams({ draft: num, type })}`;
+    }
     const title = document.createElement("strong");
-    title.textContent = `${typeLabel} #${num}`;
+    title.textContent = isExpenseDraft
+      ? `${draft.payload?.supplier?.name || draft.payload?.name || "Nová faktúra"}`
+      : `${typeLabel} #${num}`;
     const details = document.createElement("span");
     details.className = "draft-menu-details";
-    const itemCount = Array.isArray(draft.items)
-      ? draft.items.filter((entry) => typeof entry?.desc === "string" && entry.desc.trim()).length
-      : 0;
-    details.textContent = `${itemCount} položiek${draft.issueDate ? ` · ${draft.issueDate}` : ""}`;
+    if (isExpenseDraft) {
+      const invoiceNumber = draft.payload?.supplierInvoiceNumber;
+      details.textContent = [
+        typeLabel,
+        invoiceNumber ? `č. ${invoiceNumber}` : "",
+        draft.companyName || "",
+      ].filter(Boolean).join(" · ");
+    } else {
+      const itemCount = Array.isArray(draft.items)
+        ? draft.items.filter((entry) => typeof entry?.desc === "string" && entry.desc.trim()).length
+        : 0;
+      details.textContent = `${itemCount} položiek${draft.issueDate ? ` · ${draft.issueDate}` : ""}`;
+    }
     link.append(title, details);
 
     const deleteButton = document.createElement("button");
     deleteButton.type = "button";
     deleteButton.className = "draft-delete-button";
     deleteButton.textContent = "×";
-    deleteButton.title = `Vymazať rozpracovaný doklad ${typeLabel} #${num}`;
+    const protectedSubmission = isExpenseDraft
+      && Boolean(draft.remoteId || draft.submissionUncertain);
+    deleteButton.disabled = protectedSubmission;
+    deleteButton.title = protectedSubmission
+      ? "Odoslanie faktúry treba najskôr bezpečne dokončiť alebo overiť vo Fakturuj.si."
+      : `Vymazať rozpracovaný doklad ${isExpenseDraft ? title.textContent : `${typeLabel} #${num}`}`;
     deleteButton.setAttribute("aria-label", deleteButton.title);
     deleteButton.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      if (!window.confirm(`Naozaj chcete vymazať rozpracovaný doklad ${typeLabel} #${num}?`)) return;
+      if (protectedSubmission) return;
+      if (!window.confirm(`Naozaj chcete vymazať rozpracovaný doklad ${isExpenseDraft ? title.textContent : `${typeLabel} #${num}`}?`)) return;
       try {
         localStorage.removeItem(key);
         renderGlobalDrafts();
@@ -312,7 +344,7 @@ async function openNextDocumentNumbersDialog() {
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;">
       <button id="refreshNumberingBtn" type="button" style="padding:8px 12px;cursor:pointer;">Aktualizovať</button>
-      <button id="closeNumberingBtn" type="button" style="padding:8px 12px;cursor:pointer;">Zavrieť</button>
+      <button id="closeNumberingBtn" class="button-danger" type="button" style="padding:8px 12px;">Zavrieť</button>
     </div>
   `;
   document.body.appendChild(dialog);
@@ -380,6 +412,7 @@ async function renderUserMenu() {
                 <a href="/companies.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">🏢 Moje firmy</a>
                 <a href="/clients.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">👥 Klienti / Dodávatelia</a>
                 <a href="/sklad.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">📦 Sklad / Cenník</a>
+                <a href="/help.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">❔ Pomoc</a>
                 <a href="/settings.html" style="color: black; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px;">⚙️ Nastavenia</a>
                 <a href="/index.html" onclick="logoutAndClear(event)" style="color: #dc3545; padding: 12px 16px; text-decoration: none; display: block; font-size: 14px; border-top: 1px solid #eee;">🚪 Odhlásiť sa</a>
               </div>

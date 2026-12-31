@@ -198,6 +198,17 @@
   background: #0056b3;
   color: white;
 }
+.button-danger {
+  border: 1px solid #b71c1c;
+  border-radius: 4px;
+  background: #c62828;
+  color: white;
+  cursor: pointer;
+  font-weight: 600;
+}
+.button-danger:hover {
+  background: #b71c1c;
+}
 @media (max-width: 760px) {
   .top-nav {
     height: auto;

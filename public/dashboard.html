@@ -65,6 +65,9 @@
       .expenses-view th { background: #f8fafb; color: #536170; font-size: 12px; white-space: nowrap; }
       .expenses-view td { font-size: 13px; }
       .expenses-view .number, .expenses-view .amount { white-space: nowrap; }
+      .expenses-view .expense-date-cell { white-space: nowrap; }
+      .expenses-view #expensesTableBody tr:nth-child(even) { background: #f5f8fb; }
+      .expenses-view #expensesTableBody tr:hover { background: #eaf2fa; }
       .expenses-view .muted { color: #74808c; }
       .expenses-view .badge { display: inline-block; border-radius: 12px; background: #edf1f5; color: #46515d; padding: 3px 8px; font-size: 11px; white-space: nowrap; }
       .expenses-view .file-link { display: inline-block; margin: 0 6px 4px 0; color: #0056b3; text-decoration: none; }
@@ -72,37 +75,59 @@
       .expenses-view .empty { padding: 28px 16px; text-align: center; color: #71808d; }
       .expenses-view .link-control { display: flex; gap: 6px; align-items: center; min-width: 280px; }
       .expenses-view .link-control select { min-width: 190px; padding: 6px; border: 1px solid #ccd4dc; border-radius: 4px; }
-      .expenses-dialog { width: min(1240px, calc(100% - 32px)); height: min(860px, calc(100vh - 32px)); padding: 0; border: 0; border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.25); color: #263238; overflow: hidden; }
+      .expenses-dialog { width: min(1800px, 80vw); height: min(1120px, 80vh); padding: 0; border: 0; border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.25); color: #263238; overflow: hidden; }
       .expenses-dialog::backdrop { background: rgba(20,30,40,.55); }
-      .expenses-dialog-content { box-sizing: border-box; height: 100%; padding: 18px 22px; display: flex; flex-direction: column; }
-      .expenses-dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
-      .expenses-dialog-header h3 { margin: 0; color: #263650; }
+      .expenses-dialog-content { box-sizing: border-box; height: 100%; padding: 16px 20px; display: flex; flex-direction: column; }
+      .expenses-dialog-header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
       .expenses-dialog .button { border: 0; border-radius: 5px; padding: 9px 14px; color: white; background: #0056b3; font-weight: 600; cursor: pointer; }
       .expenses-dialog .button-secondary { color: #334; background: white; border: 1px solid #c9d1d8; }
+      .expenses-dialog .button-danger { color: white; background: #c62828; border: 1px solid #b71c1c; }
+      .expenses-dialog .button-danger:hover { background: #b71c1c; }
       .expenses-dialog .button:disabled { opacity: .6; cursor: wait; }
+      .expenses-dialog-header > button[id^="close"],
+      .manual-expense-header-actions > button[id^="close"] { margin-left: auto; }
       .expenses-dialog .status.error { color: #b42318; }
-      .expenses-dialog-body { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(320px, .92fr); gap: 22px; flex: 1; min-height: 0; }
+      .expense-dialog-toolbar { display: flex; flex: 1 1 auto; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; background: transparent; }
+      .expense-dialog-toolbar-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+      .expense-dialog-toolbar .button { white-space: nowrap; }
+      .expense-document-toolbar, .expense-document-switcher, .expense-detail-toolbar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+      .expense-document-switcher { margin: 0; }
+      .expense-dialog-view-tabs { display: none; gap: 4px; margin-bottom: 8px; padding: 3px; border-radius: 7px; background: #edf1f5; }
+      .expense-dialog-view-tabs button { flex: 1; border: 0; border-radius: 5px; padding: 8px 10px; background: transparent; color: #52606d; font: inherit; font-weight: 600; cursor: pointer; }
+      .expense-dialog-view-tabs button[aria-selected="true"] { background: white; color: #23466b; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+      .expenses-dialog-body { display: grid; grid-template-columns: minmax(0, 1.13fr) minmax(340px, .87fr); gap: 16px; flex: 1; min-height: 0; }
       .expense-dialog-main { min-width: 0; overflow-y: auto; padding: 0 5px 4px 0; }
-      .expense-payment-card { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; padding: 12px 14px; border: 1px solid #d7e5f5; border-left: 4px solid #0b74de; border-radius: 8px; background: #f2f7fd; }
-      .expense-detail-topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 10px; margin-bottom: 12px; }
-      .expense-detail-topbar .expense-payment-card { margin: 0; }
-      .expense-detail-toolbar-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-      .expense-detail-toolbar-actions .button { white-space: nowrap; }
-      .expense-payment-current { display: grid; gap: 5px; }
-      .expense-detail-label { color: #52657a; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+      .expense-payment-card { display: flex; flex: 0 1 auto; justify-content: flex-start; align-items: center; gap: 6px; flex-wrap: nowrap; margin: 0; padding: 6px 8px; border: 1px solid #d7e5f5; border-left: 4px solid #0b74de; border-radius: 8px; background: #f2f7fd; }
+      .expense-payment-current { display: flex; align-items: center; gap: 6px; }
+      .expense-detail-label { color: #52657a; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
       .expense-state-badge { display: inline-flex; width: fit-content; align-items: center; border-radius: 999px; padding: 4px 10px; font-size: 13px; font-weight: 700; }
       .expense-state-badge.is-paid { color: #17663a; background: #dff4e7; }
       .expense-state-badge.is-partial { color: #855b00; background: #fff0c2; }
       .expense-state-badge.is-unpaid { color: #9a3412; background: #ffeadf; }
-      .expense-paid-at { color: #34465a; font-size: 13px; }
-      .expense-payment-actions { display: flex; align-items: end; gap: 8px; flex-wrap: wrap; }
-      .expense-payment-actions label { display: grid; gap: 4px; color: #52657a; font-size: 12px; font-weight: 600; }
-      .expense-payment-actions input { min-height: 36px; padding: 6px 8px; border: 1px solid #bdcbd9; border-radius: 5px; background: white; color: #182230; }
-      .expense-payment-card .button-mark-paid { background: #218838; }
+      .expense-state-toggle { gap: 6px; border: 0; font-family: inherit; cursor: pointer; }
+      .expense-state-toggle:hover { filter: brightness(.97); }
+      .expense-state-picker { position: relative; }
+      .expense-state-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; width: 170px; padding: 8px; border: 1px solid #d9e0e8; border-radius: 8px; background: white; box-shadow: 0 8px 24px rgba(20, 37, 55, .2); }
+      .expense-state-menu[hidden] { display: none; }
+      .expense-state-menu-title { margin: 0 0 6px; color: #52657a; font-size: 11px; text-align: center; }
+      .expense-state-options { display: grid; gap: 3px; }
+      .expense-state-option { border: 0; border-radius: 6px; padding: 7px 9px; background: white; color: #34465a; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+      .expense-state-option:hover, .expense-state-option[aria-pressed="true"] { background: #edf3f8; }
+      .expense-state-option[data-expense-state="NOT_PAID"] { color: #9a3412; }
+      .expense-state-option[data-expense-state="PARTIALLY_PAID"] { color: #855b00; }
+      .expense-state-option[data-expense-state="PAID"] { color: #17663a; }
+      .expense-state-menu-actions { display: flex; justify-content: space-between; gap: 6px; margin-top: 8px; }
+      .expense-state-menu-actions .button { flex: 1; height: 28px; padding: 5px 8px; font-size: 11px; }
+      .expense-payment-date { display: flex; align-items: center; gap: 6px; color: #52657a; font-size: 11px; font-weight: 600; white-space: nowrap; }
+      .expense-payment-date input { box-sizing: border-box; width: 140px; min-width: 0; height: 28px; min-height: 28px; padding: 4px 6px; border: 1px solid #bdcbd9; border-radius: 5px; background: white; color: #182230; }
+      .expense-payment-date input:disabled { background: #edf1f5; color: #65758b; }
+      .expense-payment-card .button { box-sizing: border-box; height: 28px; padding: 5px 7px; font-size: 11px; white-space: nowrap; }
+      .expense-print-frame { position: fixed; left: -10000px; top: 0; width: 800px; height: 1000px; border: 0; }
       .expense-detail-sections { display: grid; gap: 12px; }
       .expense-detail-section { padding: 12px 14px; border: 1px solid #e0e6ed; border-radius: 8px; background: #fff; }
       .expense-detail-section h4 { margin: 0 0 9px; padding-bottom: 7px; border-bottom: 1px solid #e8edf2; color: #23466b; font-size: 14px; }
-      .expense-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
+      .expense-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; margin: 0; }
+      .expense-date-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       .expense-detail-field { min-width: 0; padding: 5px 8px; border-radius: 5px; background: #f7f9fb; }
       .expense-detail-field dt { margin-bottom: 3px; color: #5a6d82; font-size: 11px; font-weight: 700; letter-spacing: .025em; }
       .expense-detail-field dd { margin: 0; color: #1b2838; font-size: 14px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
@@ -129,26 +154,169 @@
       .expense-document-preview iframe { width: 100%; height: 100%; min-height: 380px; border: 0; background: white; }
       .expense-document-preview img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
       .expense-document-empty { max-width: 340px; margin: 0; padding: 16px; border: 1px solid #f2d48a; border-radius: 6px; background: #fff8e6; color: #714b00; font-size: 13px; line-height: 1.5; }
+      .expense-document-switcher button[aria-pressed="true"] { background: #23466b; color: white; }
+      .expense-document-preview .expense-ubl-document { width: 100%; height: 100%; min-height: 380px; overflow: auto; padding: 18px; background: white; color: #1b2838; text-align: left; }
+      .expense-ubl-document h5 { margin: 0 0 12px; color: #23466b; font-size: 18px; }
+      .expense-ubl-parties, .expense-ubl-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+      .expense-ubl-card { padding: 9px; border: 1px solid #e0e6ed; border-radius: 5px; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+      .expense-ubl-card strong { display: block; margin-bottom: 4px; color: #52657a; font-size: 10px; text-transform: uppercase; }
+      .expense-ubl-items { width: 100%; border-collapse: collapse; font-size: 11px; }
+      .expense-ubl-items th, .expense-ubl-items td { padding: 6px 4px; border-bottom: 1px solid #edf0f3; text-align: left; vertical-align: top; white-space: normal; }
+      .expense-ubl-items th { position: static; background: #f7f9fb; box-shadow: none; color: #52657a; }
+      .expense-ubl-items .numeric { text-align: right; white-space: nowrap; }
+      .expense-local-note { margin-top: 14px; padding: 12px 14px; border: 1px solid #dce5ee; border-radius: 8px; background: #f8fafc; }
+      .expense-local-note label { display: block; margin-bottom: 6px; color: #345b82; font-size: 13px; font-weight: 700; }
+      .expense-local-note textarea { box-sizing: border-box; width: 100%; min-height: 82px; resize: vertical; padding: 8px; border: 1px solid #ccd4dc; border-radius: 5px; font: inherit; }
+      .expense-local-note-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 7px; }
+      .expense-local-note-status { color: #52657a; font-size: 12px; }
+      .expense-local-note-status.error { color: #b42318; }
       .expense-document-list { display: grid; gap: 6px; max-height: 130px; overflow-y: auto; margin-top: 10px; }
       .expense-document-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 9px; border: 1px solid #e2e7ec; border-radius: 5px; background: white; font-size: 12px; }
       .expense-document-item a { color: #0056b3; text-decoration: none; overflow-wrap: anywhere; }
       .expense-document-item a:hover { text-decoration: underline; }
       .expense-document-item .muted { white-space: nowrap; }
+      .manual-expense-dialog { width: min(1120px, 94vw); height: min(920px, 88vh); max-height: 88vh; }
+      .manual-expense-dialog .expenses-dialog-content { height: 100%; max-height: none; }
+      .manual-expense-dialog .expenses-dialog-header { align-items: center; }
+      .manual-expense-header-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+      .manual-expense-header-actions > #closeManualExpenseDialog { order: 10; }
+      .manual-expense-form { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
+      .manual-expense-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 4px 8px 0; }
+      .manual-expense-section { margin-bottom: 14px; }
+      .manual-expense-section h4 { margin: 0 0 10px; color: #23466b; }
+      .manual-expense-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+      .manual-expense-fields label { display: grid; gap: 4px; color: #52606d; font-size: 13px; }
+      .manual-expense-fields small { color: #74808c; font-size: 11px; line-height: 1.4; }
+      .manual-expense-fields input, .manual-expense-fields select, .manual-expense-fields textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 8px; border: 1px solid #ccd4dc; border-radius: 5px; color: #263238; font: inherit; }
+      .manual-expense-fields textarea { min-height: 72px; resize: vertical; }
+      .manual-expense-fields .full-width { grid-column: 1 / -1; }
+      .manual-expense-items { display: grid; gap: 8px; overflow-x: auto; }
+      .manual-expense-item-row { display: grid; grid-template-columns: minmax(170px, 2fr) minmax(85px, .7fr) minmax(75px, .5fr) minmax(110px, .8fr) minmax(90px, .6fr) auto; gap: 7px; min-width: 680px; align-items: end; }
+      .manual-expense-item-row label { display: grid; gap: 4px; color: #52606d; font-size: 11px; }
+      .manual-expense-item-row input { box-sizing: border-box; width: 100%; min-width: 0; padding: 7px; border: 1px solid #ccd4dc; border-radius: 5px; font: inherit; }
+      .manual-expense-items-actions { display: flex; justify-content: flex-start; margin-top: 8px; }
+      .manual-expense-footer { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #e5eaf0; }
+      .manual-expense-footer .status { flex: 1; margin: 0; }
+      .manual-supplier-picker { width: min(620px, 90vw); max-height: 80vh; }
+      .manual-supplier-picker-list { display: grid; gap: 7px; max-height: 50vh; overflow-y: auto; margin: 12px 0; }
+      .manual-supplier-option { display: block; width: 100%; padding: 10px; border: 1px solid #dce3ea; border-radius: 6px; background: white; color: #263238; text-align: left; cursor: pointer; }
+      .manual-supplier-option[aria-pressed="true"] { border-color: #2874a6; background: #edf7fd; box-shadow: 0 0 0 1px #2874a6; }
+      .manual-supplier-option strong, .manual-supplier-option span { display: block; }
+      .manual-supplier-option span { margin-top: 4px; color: #52657a; font-size: 12px; }
+      .manual-supplier-picker-actions { display: flex; justify-content: flex-end; gap: 8px; }
+      .manual-contact-dialog { width: min(760px, 92vw); height: min(900px, 86vh); max-height: 86vh; }
+      .manual-contact-dialog .expenses-dialog-content { min-height: 0; }
+      .manual-contact-dialog .expenses-dialog-header { flex-shrink: 0; }
+      .manual-contact-header-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+      .manual-contact-header-actions > #closeManualContactDialog { order: 10; }
+      .manual-contact-form { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
+      .manual-contact-roles { flex-shrink: 0; }
+      .manual-contact-fields { display: grid; flex: 1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; min-height: 0; overflow-y: auto; padding: 2px 3px 8px 0; }
+      .manual-contact-fields label { display: grid; gap: 4px; color: #52606d; font-size: 13px; }
+      .manual-contact-fields .full-width { grid-column: 1 / -1; }
+      .manual-contact-fields input, .manual-contact-fields textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 8px; border: 1px solid #ccd4dc; border-radius: 5px; font: inherit; }
+      .manual-contact-ico-control { display: flex; gap: 6px; }
+      .manual-contact-ico-control input { flex: 1; }
+      .manual-contact-ico-control button { white-space: nowrap; }
+      .manual-contact-dialog #lookupManualContactIco { color: #245c2a; background: #e6f4e7; border: 1px solid #a8d5ac; }
+      .manual-contact-dialog #lookupManualContactIco:hover { background: #d7edda; }
+      .manual-contact-fields textarea { min-height: 64px; resize: vertical; }
+      .manual-contact-roles { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 12px; }
+      .manual-contact-roles label { display: flex; align-items: center; gap: 6px; color: #34465a; font-size: 13px; }
+      .manual-contact-companies { display: flex; flex-wrap: wrap; gap: 12px; padding: 10px; border: 1px solid #dce3ea; border-radius: 5px; background: #f8fafc; }
+      .manual-contact-companies label { display: inline-flex; align-items: center; gap: 6px; color: #34465a; font-size: 13px; }
+      .manual-contact-section-title { grid-column: 1 / -1; margin: 8px 0 0; color: #23466b; font-weight: 700; }
+      .manual-contact-help { grid-column: 1 / -1; margin: 0; color: #74808c; font-size: 11px; }
+      .manual-contact-form > #manualContactStatus { flex-shrink: 0; margin: 4px 0 0; }
+      .local-expense-warning { display: inline-block; margin-right: 7px; color: #b54708; font-size: 16px; font-weight: 700; animation: local-expense-pulse 1.15s ease-in-out infinite; }
+      @keyframes local-expense-pulse { 50% { opacity: .25; } }
+      @media (prefers-reduced-motion: reduce) { .local-expense-warning { animation: none; } }
+      #expensesTableBody .expense-supplier-name { display: block; font-weight: 600; white-space: normal; }
+      #expensesTableBody .expense-supplier-identifiers,
+      #expensesTableBody .expense-name-label { display: block; margin-top: 3px; white-space: normal; }
+      #expensesTableBody .expense-name-label { color: #52606d; }
+      @media (max-height: 850px) {
+        .expenses-dialog-content { padding-top: 10px; padding-bottom: 10px; }
+        .expenses-dialog-header { margin-bottom: 7px; }
+        .expense-dialog-toolbar { margin-bottom: 0; padding: 0; }
+        .expenses-dialog .button { padding: 7px 10px; }
+        .expense-detail-section { padding: 6px 8px 4px; }
+        .expense-detail-section h4 { margin-bottom: 5px; padding-bottom: 4px; }
+        .expense-detail-sections { gap: 6px; }
+        .expense-detail-grid { gap: 5px 10px; }
+        .expense-detail-field { padding: 3px 6px; }
+        .expense-detail-field dt { margin-bottom: 1px; }
+        .expense-detail-field dd { font-size: 13px; line-height: 1.25; }
+      }
+      @media (max-width: 1200px) {
+        .expenses-dialog { width: 80vw; height: 80vh; }
+        .manual-expense-dialog { height: min(920px, 88vh); max-height: 88vh; }
+        .expenses-dialog-content { padding: 12px; }
+        .expenses-dialog-header { flex-wrap: wrap; }
+        .manual-contact-header-actions { flex: 1 1 100%; }
+        .expense-payment-card { flex: 0 1 auto; }
+        .expense-dialog-toolbar { flex: 1 1 auto; }
+        .expense-dialog-view-tabs { display: flex; }
+        .expenses-dialog-body { display: block; overflow: hidden; }
+        .expense-dialog-main, .expense-document-pane { box-sizing: border-box; height: 100%; max-height: 100%; overflow-y: auto; }
+        .expense-dialog-main { padding-right: 4px; }
+        .expense-document-pane { min-height: 0; }
+        .expenses-dialog[data-expense-view="documents"] .expense-dialog-main { display: none; }
+        .expenses-dialog:not([data-expense-view="documents"]) .expense-document-pane { display: none; }
+        .expense-document-preview iframe, .expense-document-preview .expense-ubl-document { min-height: 0; }
+      }
+      @media (min-width: 1201px) and (max-width: 1440px) {
+        .expenses-dialog .expense-dialog-toolbar .button,
+        .expenses-dialog-header > #closeExpenseDialog { padding: 6px 8px; font-size: 11px; }
+      }
+      @media (min-width: 901px) and (max-width: 1200px) {
+        .expenses-dialog-header { flex-wrap: nowrap; gap: 6px; }
+        .expense-payment-card { gap: 6px; padding: 2px 6px; }
+        .expense-payment-current { gap: 2px; }
+        .expense-payment-card .expense-detail-label { font-size: 9px; }
+        .expense-payment-card .expense-state-badge { padding: 3px 7px; font-size: 11px; }
+
+        .expense-payment-actions label { font-size: 10px; }
+        .expense-payment-actions input { height: 21px; min-height: 0; padding: 2px 4px; font-size: 10px; }
+        .expenses-dialog .expense-payment-card .button,
+        .expenses-dialog .expense-dialog-toolbar .button,
+        .expenses-dialog #closeExpenseDialog { padding: 4px 6px; font-size: 10px; }
+        .expenses-dialog .expense-payment-card .button { height: 21px; }
+        .expense-dialog-toolbar,
+        .expenses-dialog-header > #closeExpenseDialog { align-self: flex-end; margin-bottom: 3px; }
+        .expense-dialog-toolbar { gap: 4px; }
+        .expense-dialog-toolbar-group,
+        .expense-document-toolbar,
+        .expense-detail-toolbar-actions { gap: 4px; flex-wrap: nowrap; }
+      }
+      @media (max-width: 900px) {
+        .expense-dialog-toolbar { gap: 5px; }
+        .expense-dialog-toolbar-group { gap: 5px; }
+        .expense-dialog-toolbar .button { padding: 6px 8px; font-size: 12px; }
+      }
       @media (max-width: 640px) {
-        .expenses-dialog { width: calc(100% - 16px); height: calc(100vh - 16px); }
+        .expenses-dialog { width: 92vw; height: 90vh; }
+        .manual-expense-dialog { height: 90vh; max-height: 90vh; }
         .expenses-dialog-content { padding: 14px; }
-        .expenses-dialog-body { grid-template-columns: 1fr; overflow-y: auto; }
-        .expense-dialog-main { overflow: visible; }
-        .expense-detail-topbar { grid-template-columns: 1fr; }
-        .expense-detail-toolbar-actions { justify-content: flex-start; }
-        .expense-document-pane { min-height: 460px; }
-        .expense-document-preview iframe { min-height: 300px; }
+        .manual-expense-fields { grid-template-columns: 1fr; }
+        .manual-contact-fields { grid-template-columns: 1fr; }
+        .manual-expense-fields .full-width { grid-column: auto; }
+        .expenses-dialog-header { flex-wrap: wrap; gap: 8px; }
+        .manual-contact-header-actions { width: 100%; }
+        .manual-expense-header-actions { width: 100%; justify-content: flex-start; margin-left: 0; }
+        .expense-payment-card { flex: 1 1 100%; order: 1; }
+        .expense-dialog-toolbar { flex: 1 1 100%; order: 2; }
+        .expenses-dialog-header > #closeExpenseDialog { order: 3; margin-left: auto; }
+        .expense-dialog-toolbar-group { flex-wrap: wrap; }
+        .expense-document-pane { min-height: 0; }
+        .expense-document-preview iframe, .expense-document-preview .expense-ubl-document { min-height: 0; }
+        .expense-document-preview .expense-ubl-document { padding: 12px; }
+        .expense-ubl-parties, .expense-ubl-totals { grid-template-columns: 1fr; }
         .expense-detail-grid, .expenses-edit-form { grid-template-columns: 1fr; }
         .expenses-edit-form .full-width { grid-column: auto; }
       }
       @media (min-width: 641px) and (max-width: 900px) {
-        .expenses-dialog { width: calc(100% - 24px); }
-        .expenses-dialog-body { grid-template-columns: minmax(0, 1fr) minmax(260px, .8fr); gap: 14px; }
+        .expense-dialog-toolbar-group { gap: 5px; }
       }
       .filter-bar { margin-bottom: 15px; display: flex; align-items: center; background: #eef2f5; padding: 10px 15px; border-radius: 6px; border: 1px solid #dce4ec; gap: 15px; }
       .filter-bar input[type="checkbox"] { width: 18px; height: 18px; cursor: pointer; }
@@ -334,11 +502,13 @@
         <h2>Prehľad nákladov</h2>
         <div class="toolbar">
           <span id="syncStatus" class="status" role="status" aria-live="polite"></span>
+          <button id="manualExpenseButton" class="button button-secondary" type="button">Vložiť faktúru manuálne</button>
+          <button id="createExpenseContactButton" class="button button-secondary" type="button">Vytvoriť kontakt</button>
           <button id="syncButton" class="button" type="button">Synchronizovať teraz</button>
           <input id="searchExpenses" type="search" placeholder="Hľadať dodávateľa alebo číslo dokladu" aria-label="Hľadať náklady" />
         </div>
       </div>
-      <p class="help">Náklady sa načítajú z API Fakturuj.si. Prijaté Peppol XML a ZIP sa archivujú pri synchronizácii; e-mailové prílohy sa archivujú lokálne iba vtedy, keď je pre firmu zapnutý IMAP archív. Automatická kontrola prebieha po prihlásení a každých 10 minút.</p>
+      <p class="help">Náklady sa načítajú z API Fakturuj.si. Prijaté Peppol XML a ZIP sa archivujú pri synchronizácii; e-mailové prílohy sa archivujú lokálne iba vtedy, keď je pre firmu zapnutý IMAP archív. Ak API nevráti dodávateľa, možno ho doplniť cez „Upraviť údaje“. Manuálne faktúry môžete najprv uložiť lokálne a do Fakturuj.si odoslať neskôr. Lokálne neodoslané faktúry sú označené výstražným symbolom. Automatická kontrola prebieha po prihlásení a každých 10 minút.</p>
       <div id="integrationStatus" class="status" aria-live="polite"></div>
 
       <section class="expenses-panel" aria-labelledby="expensesHeading">
@@ -351,7 +521,7 @@
           <table>
             <thead>
               <tr>
-                <th>Dátum</th><th>Názov nákladu / subjekt</th><th>Číslo dokladu</th><th>Suma</th>
+                <th>Dátum</th><th>Názov nákladu / dodávateľ</th><th>Číslo dokladu</th><th>Suma</th>
                 <th>Splatnosť</th><th>Stav</th><th>Zdroj</th><th>Doklad</th><th>Detail</th>
               </tr>
             </thead>
@@ -374,37 +544,236 @@
       </section>
     </section>
 
+    <dialog id="manualExpenseDialog" class="expenses-dialog manual-expense-dialog" aria-labelledby="manualExpenseTitle">
+      <div class="expenses-dialog-content">
+        <div class="expenses-dialog-header">
+          <div>
+            <h3 id="manualExpenseTitle">Vložiť faktúru manuálne</h3>
+          </div>
+          <div class="manual-expense-header-actions">
+            <button id="manualExpenseSave" class="button" type="submit" form="manualExpenseForm">Odoslať do Fakturuj.si</button>
+            <button id="manualExpenseSaveLocal" class="button button-secondary" type="button">Uložiť lokálne</button>
+            <button id="openManualSupplierPicker" class="button button-secondary" type="button">Vložiť dodávateľa z kontaktov</button>
+            <button id="createManualContactButton" class="button button-secondary" type="button">Vytvoriť kontakt</button>
+            <button id="closeManualExpenseDialog" class="button button-danger" type="button">Zavrieť</button>
+          </div>
+        </div>
+        <form id="manualExpenseForm" class="manual-expense-form">
+          <input id="manualExpenseSupplierContactId" type="hidden">
+          <div class="manual-expense-scroll">
+          <section class="manual-expense-section">
+            <h4>Dodávateľ a faktúra</h4>
+            <div class="manual-expense-fields">
+              <label>Názov nákladu<input id="manualExpenseName" maxlength="200" required></label>
+              <label>Názov dodávateľa<input id="manualSupplierName" maxlength="255" required></label>
+              <label>IČO dodávateľa<input id="manualSupplierIco" maxlength="32"></label>
+              <label>DIČ dodávateľa<input id="manualSupplierDic" maxlength="32"></label>
+              <label>IČ DPH dodávateľa<input id="manualSupplierIcDph" maxlength="32"></label>
+              <label>Číslo faktúry dodávateľa<input id="manualExpenseInvoiceNumber" maxlength="64" required></label>
+              <label>Variabilný symbol<input id="manualExpenseVariableSymbol" maxlength="64"></label>
+              <label>IBAN dodávateľa<input id="manualSupplierIban" maxlength="42" autocomplete="off"></label>
+              <label>Ulica a číslo<input id="manualSupplierAddress" maxlength="512"></label>
+              <label>Mesto<input id="manualSupplierCity" maxlength="255"></label>
+              <label>PSČ<input id="manualSupplierPostalCode" maxlength="32"></label>
+              <label>E-mail dodávateľa<input id="manualSupplierEmail" type="email" maxlength="320"></label>
+            </div>
+          </section>
+          <section class="manual-expense-section">
+            <h4>Dátumy a položky</h4>
+            <div class="manual-expense-fields">
+              <label>Dátum vystavenia<input id="manualExpenseIssueDate" type="date" required></label>
+              <label>Dátum dodania<input id="manualExpenseDeliveryDate" type="date"></label>
+              <label>Dátum splatnosti<input id="manualExpenseDueDate" type="date"></label>
+              <label>Dátum prijatia<input id="manualExpenseReceivedAt" type="date" required></label>
+              <div class="full-width">
+                <h4>Rozpis položiek (nepovinné)</h4>
+                <div id="manualExpenseItems" class="manual-expense-items"></div>
+                <div class="manual-expense-items-actions">
+                  <button id="addManualExpenseItem" class="button button-secondary" type="button">Pridať položku</button>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section class="manual-expense-section">
+            <h4>Suma, úhrada a poznámky</h4>
+            <div class="manual-expense-fields">
+              <label>Suma spolu<input id="manualExpensePrice" type="number" min="0.01" step="0.01" required></label>
+              <label>DPH<input id="manualExpenseVat" type="number" min="0" step="0.01"></label>
+              <label>Mena<input id="manualExpenseCurrency" maxlength="3" value="EUR" required></label>
+              <label>Kategória<input id="manualExpenseCategory" maxlength="255"></label>
+              <label>Nákladové stredisko<input id="manualExpenseCostCenter" maxlength="255"></label>
+              <label>Spôsob úhrady
+                <select id="manualExpensePaymentMethod">
+                  <option value="">Neuvedené</option>
+                  <option value="BANK_TRANSFER">Bankový prevod</option>
+                  <option value="CASH">Hotovosť</option>
+                  <option value="CARD">Karta</option>
+                  <option value="ONLINE_PAYMENT">Online platba</option>
+                  <option value="CASH_ON_DELIVERY">Dobierka</option>
+                  <option value="CREDIT">Kredit</option>
+                  <option value="DIRECT_DEBIT">Inkaso</option>
+                  <option value="QR_PAYMENT">QR platba</option>
+                  <option value="CHECK">Šek</option>
+                  <option value="OTHER">Iné</option>
+                </select>
+              </label>
+              <label>Stav úhrady
+                <select id="manualExpenseState">
+                  <option value="NOT_PAID">Nezaplatené</option>
+                  <option value="PARTIALLY_PAID">Čiastočne zaplatené</option>
+                  <option value="PAID">Zaplatené</option>
+                </select>
+              </label>
+              <label>Dátum úhrady<input id="manualExpensePaidAt" type="date"></label>
+              <label class="full-width">Popis faktúry<textarea id="manualExpenseDescription" maxlength="1000"></textarea></label>
+              <label class="full-width">Moja interná poznámka<textarea id="manualExpenseNote" maxlength="5000"></textarea></label>
+              <label class="full-width">Nahrať faktúru alebo bloček (PDF, JPEG, PNG)
+                <input id="manualExpenseFile" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png">
+                <small>Pri lokálnom uložení sa príloha archivuje v tomto systéme. Po odoslaní sa nahrá aj do Fakturuj.si. Pri obnovení rozpracovaného konceptu treba súbor vybrať znova.</small>
+              </label>
+            </div>
+          </section>
+          </div>
+          <div class="manual-expense-footer">
+            <span id="manualExpenseStatus" class="status" role="status" aria-live="polite"></span>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
+    <dialog id="manualContactDialog" class="expenses-dialog manual-contact-dialog" aria-labelledby="manualContactTitle">
+      <div class="expenses-dialog-content">
+        <div class="expenses-dialog-header">
+          <h3 id="manualContactTitle">Vytvoriť kontakt</h3>
+          <div class="manual-contact-header-actions">
+            <button id="cancelManualContact" class="button button-secondary" type="button">Zrušiť</button>
+            <button id="saveManualContact" class="button" type="submit" form="manualContactForm">Uložiť kontakt</button>
+            <button id="closeManualContactDialog" class="button button-danger" type="button">Zavrieť</button>
+          </div>
+        </div>
+        <form id="manualContactForm" class="manual-contact-form">
+          <div class="manual-contact-roles">
+            <label><input id="manualContactRoleClient" type="checkbox"> Klient / odberateľ</label>
+            <label><input id="manualContactRoleSupplier" type="checkbox" checked> Dodávateľ</label>
+          </div>
+          <div class="manual-contact-fields">
+            <label>Názov firmy / meno *<input id="manualContactName" maxlength="255" required></label>
+            <label>IČO
+              <span class="manual-contact-ico-control">
+                <input id="manualContactIco" maxlength="32" inputmode="numeric" aria-describedby="manualContactStatus">
+                <button id="lookupManualContactIco" class="button button-secondary" type="button" aria-controls="manualContactStatus">Doplniť podľa IČO</button>
+              </span>
+            </label>
+            <label>DIČ<input id="manualContactDic" maxlength="32"></label>
+            <label>IČ DPH<input id="manualContactIcDph" maxlength="32"></label>
+            <label>Ulica a číslo<input id="manualContactAddress" maxlength="512"></label>
+            <label>Mesto<input id="manualContactCity" maxlength="255"></label>
+            <label>PSČ<input id="manualContactZip" maxlength="32"></label>
+            <label>Krajina<input id="manualContactCountry" maxlength="100" value="Slovensko"></label>
+            <label>E-mail<input id="manualContactEmail" type="email" maxlength="320"></label>
+            <label>Telefón<input id="manualContactPhone" maxlength="64"></label>
+            <label>IBAN<input id="manualContactIban" maxlength="42"></label>
+            <label>SWIFT / BIC<input id="manualContactSwift" maxlength="32"></label>
+            <label class="full-width">Predvolená poznámka pre tohto klienta (vloží sa do faktúry)
+              <textarea id="manualContactDefaultNote" rows="2" maxlength="5000"></textarea>
+            </label>
+            <label class="full-width">Interná poznámka (neposiela sa do API, netlačí sa)
+              <textarea id="manualContactInternalNote" rows="2" maxlength="5000"></textarea>
+            </label>
+            <h4 class="manual-contact-section-title">Konečný príjemca (miesto dodania)</h4>
+            <label>Meno / názov<input id="manualContactFinalName" maxlength="255"></label>
+            <label>Adresa<input id="manualContactFinalAddress" maxlength="512"></label>
+            <label>Mesto<input id="manualContactFinalCity" maxlength="255"></label>
+            <label>PSČ<input id="manualContactFinalZip" maxlength="32"></label>
+            <h4 class="manual-contact-section-title">Priradiť k firmám</h4>
+            <p class="manual-contact-help">Ak nevyberiete žiadnu firmu, kontakt bude dostupný pre všetky firmy (pri bežnom účte sa obmedzí na aktívnu firmu).</p>
+            <div id="manualContactCompanies" class="manual-contact-companies full-width"></div>
+          </div>
+          <div id="manualContactStatus" class="status" role="status" aria-live="polite"></div>
+        </form>
+      </div>
+    </dialog>
+
+    <dialog id="manualSupplierPickerDialog" class="expenses-dialog manual-supplier-picker" aria-labelledby="manualSupplierPickerTitle">
+      <div class="expenses-dialog-content">
+        <div class="expenses-dialog-header">
+          <h3 id="manualSupplierPickerTitle">Vybrať dodávateľa z kontaktov</h3>
+          <button id="closeManualSupplierPicker" class="button button-danger" type="button">Zavrieť</button>
+        </div>
+        <label for="manualSupplierSearch">Vyhľadať dodávateľa</label>
+        <input id="manualSupplierSearch" type="search" autocomplete="off">
+        <div id="manualSupplierPickerStatus" class="status" role="status" aria-live="polite"></div>
+        <div id="manualSupplierPickerList" class="manual-supplier-picker-list" role="listbox" aria-label="Dodávatelia"></div>
+        <div class="manual-supplier-picker-actions">
+          <button id="cancelManualSupplierPicker" class="button button-secondary" type="button">Zrušiť</button>
+          <button id="useManualSupplier" class="button" type="button" disabled>Vložiť dodávateľa</button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="expenseDialog" class="expenses-dialog" aria-labelledby="expenseDialogTitle">
       <div class="expenses-dialog-content">
         <div class="expenses-dialog-header">
-          <h3 id="expenseDialogTitle">Detail nákladu</h3>
-          <button id="closeExpenseDialog" class="button button-secondary" type="button">Zavrieť</button>
-        </div>
-        <div id="expenseDialogStatus" class="status" role="status" aria-live="polite"></div>
-        <div class="expenses-dialog-body">
-          <div class="expense-dialog-main">
-            <section id="expenseDetailsPanel">
-              <div class="expense-detail-topbar">
-                <div class="expense-payment-card">
-                  <div class="expense-payment-current">
-                    <span class="expense-detail-label">Stav úhrady</span>
-                    <span id="expenseStateBadge" class="expense-state-badge"></span>
-                    <span id="expensePaidAtText" class="expense-paid-at"></span>
+          <h3 id="expenseDialogTitle" class="sr-only">Detail nákladu</h3>
+          <div class="expense-payment-card">
+            <label class="expense-payment-date" for="expensePaidAtInput">Dátum úhrady
+              <input id="expensePaidAtInput" type="date" required>
+            </label>
+            <div class="expense-payment-current">
+              <div class="expense-state-picker">
+                <button id="expenseStateToggle" class="expense-state-badge expense-state-toggle" type="button"
+                  aria-expanded="false" aria-controls="expenseStateMenu">
+                  <span id="expenseStateLabel"></span><span aria-hidden="true">▾</span>
+                </button>
+                <div id="expenseStateMenu" class="expense-state-menu" hidden>
+                  <p class="expense-state-menu-title">Zmeniť stav na</p>
+                  <div id="expenseStateOptions" class="expense-state-options" role="group" aria-label="Stav úhrady">
+                    <button class="expense-state-option" type="button" aria-pressed="false" data-expense-state="NOT_PAID">Nezaplatené</button>
+                    <button class="expense-state-option" type="button" aria-pressed="false" data-expense-state="PARTIALLY_PAID">Čiastočne zaplatené</button>
+                    <button class="expense-state-option" type="button" aria-pressed="false" data-expense-state="PAID">Zaplatené</button>
                   </div>
-                  <div id="expenseMarkPaidControls" class="expense-payment-actions">
-                    <label for="expensePaidAtInput">Dátum úhrady
-                      <input id="expensePaidAtInput" type="date" required>
-                    </label>
-                    <button id="markExpensePaidButton" class="button button-mark-paid" type="button">Označiť ako zaplatené</button>
+                  <div class="expense-state-menu-actions">
+                    <button id="cancelExpenseStateButton" class="button button-secondary" type="button">Zrušiť</button>
+                    <button id="saveExpenseStateButton" class="button" type="button" disabled>OK</button>
                   </div>
-                  <button id="markExpenseUnpaidButton" class="button button-secondary" type="button" hidden>Označiť ako nezaplatené</button>
-                </div>
-                <div class="expense-detail-toolbar-actions">
-                  <button id="editExpenseButton" class="button button-secondary" type="button">Upraviť údaje</button>
-                  <button id="deleteExpenseButton" class="button" type="button" style="background:#b42318" hidden>Zmazať z Fakturuj.si</button>
                 </div>
               </div>
+            </div>
+          </div>
+          <div class="expense-dialog-toolbar" role="toolbar" aria-label="Akcie nákladu a príloh">
+            <div class="expense-dialog-toolbar-group">
+              <div id="expenseDocumentToolbar" class="expense-document-toolbar">
+                <button id="uploadExpenseDocumentButton" class="button button-secondary" type="button">Nahrať do archívu</button>
+                <input id="uploadExpenseDocumentInput" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" hidden>
+                <button id="exportExpenseDocumentsButton" class="button button-secondary" type="button" disabled>Exportovať prílohy ZIP</button>
+                <button id="printExpenseAttachmentButton" class="button button-secondary" type="button" disabled>Tlačiť prílohu</button>
+                <a id="downloadExpenseXmlButton" class="button button-secondary" hidden>Stiahnuť XML</a>
+              </div>
+              <div id="expenseDocumentSwitcher" class="expense-document-switcher" role="group" aria-label="Zobrazenie dokladu"></div>
+            </div>
+            <div class="expense-dialog-toolbar-group expense-detail-toolbar-actions">
+              <button id="editExpenseButton" class="button button-secondary" type="button">Upraviť údaje</button>
+            </div>
+          </div>
+          <button id="closeExpenseDialog" class="button button-danger" type="button">Zavrieť</button>
+        </div>
+        <div id="expenseDialogStatus" class="status" role="status" aria-live="polite"></div>
+        <div id="expenseDialogViewTabs" class="expense-dialog-view-tabs" role="tablist" aria-label="Obsah detailu nákladu">
+          <button id="expenseDetailsTab" type="button" role="tab" aria-controls="expenseDialogDetailsView" aria-selected="true">Údaje</button>
+          <button id="expenseDocumentsTab" type="button" role="tab" aria-controls="expenseDocumentPane" aria-selected="false">Doklad a prílohy</button>
+        </div>
+        <div class="expenses-dialog-body">
+          <div id="expenseDialogDetailsView" class="expense-dialog-main">
+            <section id="expenseDetailsPanel">
               <div id="expenseDetailsList" class="expense-detail-sections"></div>
+              <section class="expense-local-note" aria-labelledby="expenseLocalNoteLabel">
+                <label id="expenseLocalNoteLabel" for="expenseLocalNote">Moja interná poznámka</label>
+                <textarea id="expenseLocalNote" maxlength="5000" placeholder="Poznámka sa uloží iba v tomto systéme."></textarea>
+                <div class="expense-local-note-footer">
+                  <span id="expenseLocalNoteStatus" class="expense-local-note-status" role="status" aria-live="polite"></span>
+                  <button id="saveExpenseLocalNote" class="button button-secondary" type="button">Uložiť poznámku</button>
+                </div>
+              </section>
             </section>
             <form id="expenseEditForm" class="expenses-edit-form" hidden>
               <label>Názov nákladu<input id="editExpenseName" maxlength="200" required></label>
@@ -452,7 +821,7 @@
               </div>
             </form>
           </div>
-          <aside class="expense-document-pane" aria-label="Doklad a prílohy">
+          <aside id="expenseDocumentPane" class="expense-document-pane" aria-label="Doklad a prílohy">
             <h4>Doklad a prílohy</h4>
             <div id="expenseDocumentPreview" class="expense-document-preview" aria-live="polite"></div>
             <div id="expenseDocumentList" class="expense-document-list"></div>
@@ -492,6 +861,7 @@
       let appSettings = {};
       let currentUser = null;
       let adminTimer = null;
+      let documentLoadSequence = 0;
 
       window.onload = () => {
         fetch("/api/auth/status")
@@ -524,7 +894,12 @@
             });
             const userPreferences = appSettings.users?.[currentUser?.key] || {};
             const savedId = localStorage.getItem("activeCompanyId");
+            const routeParams = new URLSearchParams(window.location.search);
+            const expenseDraftCompanyId = routeParams.has("expenseDraft")
+              ? routeParams.get("companyId")
+              : "";
             const preferredId = [
+              expenseDraftCompanyId,
               userPreferences.dashboardDefaultCompanyId,
               savedId,
               appSettings.defaultCompanyId,
@@ -533,10 +908,12 @@
               .find((id) => id && companies.some((company) => String(company.id) === String(id)));
             select.value = preferredId != null ? String(preferredId) : (companies.length ? String(companies[0].id) : "");
             if (select.value) localStorage.setItem("activeCompanyId", select.value);
-            const requestedTab = new URLSearchParams(window.location.search).get("tab");
-            const tabOverride = window.dashboardTabs.some((tab) => tab.id === requestedTab)
-              ? requestedTab
-              : userPreferences.dashboardDefaultTab;
+            const requestedTab = routeParams.get("tab");
+            const tabOverride = routeParams.has("expenseDraft")
+              ? "expenses"
+              : window.dashboardTabs.some((tab) => tab.id === requestedTab)
+                ? requestedTab
+                : userPreferences.dashboardDefaultTab;
             applyDefaultDashboardTab(tabOverride);
             window.dispatchEvent(new CustomEvent("global-company-change", {
               detail: { companyId: select.value },
@@ -576,16 +953,50 @@
         document.getElementById("linkNewCp").href = `/quotation.html?${suffix}`;
       }
 
-      function loadDocuments() {
+      async function loadDocuments() {
         const compId = document.getElementById("globalCompanySelect").value;
         const selectedYear = document.getElementById("globalYearSelect").value || new Date().getFullYear();
-        fetch("/api/clients").then((res) => res.json()).then((clients) => {
-            allClients = clients;
-            return fetch(`/api/documents?year=${selectedYear}`);
-          }).then((res) => res.json()).then((docs) => {
-            allDocs = docs;
-            renderTable();
-          });
+        const loadSequence = ++documentLoadSequence;
+        const tbody = document.getElementById("documentsBody");
+        if (!compId) {
+          allClients = [];
+          allDocs = [];
+          renderTable();
+          return;
+        }
+
+        const params = new URLSearchParams({
+          year: String(selectedYear),
+          companyId: compId,
+        });
+        try {
+          const [clientsResponse, documentsResponse] = await Promise.all([
+            fetch("/api/clients"),
+            fetch(`/api/documents?${params}`),
+          ]);
+          const [clients, docs] = await Promise.all([
+            clientsResponse.json(),
+            documentsResponse.json(),
+          ]);
+          if (!clientsResponse.ok) throw new Error(clients.error || "Klientov sa nepodarilo načítať.");
+          if (!documentsResponse.ok) throw new Error(docs.error || "Dokumentov sa nepodarilo načítať.");
+          if (loadSequence !== documentLoadSequence) return;
+          allClients = clients;
+          allDocs = docs;
+          renderTable();
+        } catch (error) {
+          if (loadSequence !== documentLoadSequence) return;
+          console.error("Nepodarilo sa načítať dashboard firmy.", error);
+          allClients = [];
+          allDocs = [];
+          tbody.replaceChildren();
+          const row = document.createElement("tr");
+          const cell = document.createElement("td");
+          cell.colSpan = 12;
+          cell.textContent = `Údaje firmy sa nepodarilo načítať: ${error.message}`;
+          row.appendChild(cell);
+          tbody.appendChild(row);
+        }
       }
 
       function filterDocs(type, btn) {

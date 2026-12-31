@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
+const vm = require("node:vm");
 const {
   dashboardTabs,
   dashboardTabForDocumentType,
@@ -33,6 +34,8 @@ test("normalizes dashboard defaults and exposes every dashboard tab", () => {
   const renderedTabIds = [...dashboardHtml.matchAll(/data-dashboard-tab="([^"]+)"/g)]
     .map((match) => match[1]);
   assert.deepEqual(renderedTabIds, dashboardTabs.map((tab) => tab.id));
+  assert.match(dashboardHtml, /const expenseDraftCompanyId = routeParams\.has\("expenseDraft"\)\s*\?\s*routeParams\.get\("companyId"\)/);
+  assert.match(dashboardHtml, /const tabOverride = routeParams\.has\("expenseDraft"\)\s*\?\s*"expenses"/);
   assert.ok(
     quotationHtml.indexOf('<script src="/dashboardPreferences.js"></script>')
       < quotationHtml.indexOf('<script src="/quotation_ui.js"></script>'),
@@ -81,4 +84,65 @@ test("selects the document reference column by dashboard tab", () => {
     dashboardDocumentColumnValue({ docType: "VF", pbsReportNumber: "PBS 26/019" }, "mixed"),
     "PBS 26/019",
   );
+});
+
+test("reloads documents for the selected company and ignores stale responses", async () => {
+  const dashboardHtml = fs.readFileSync(
+    path.join(__dirname, "..", "public", "dashboard.html"),
+    "utf8",
+  );
+  const loadDocumentsSource = dashboardHtml.match(
+    /      async function loadDocuments\(\) \{[\s\S]*?\n      \}\n\n      function filterDocs/,
+  )?.[0];
+  assert.ok(loadDocumentsSource, "dashboard must define its document reload function");
+
+  const companySelect = { value: "firm-a" };
+  const yearSelect = { value: "2026" };
+  const tbody = { replaceChildren() {} };
+  const requests = [];
+  const context = {
+    URLSearchParams,
+    document: {
+      getElementById(id) {
+        if (id === "globalCompanySelect") return companySelect;
+        if (id === "globalYearSelect") return yearSelect;
+        if (id === "documentsBody") return tbody;
+        throw new Error(`Unexpected element: ${id}`);
+      },
+      createElement() {
+        return { appendChild() {}, textContent: "", colSpan: 0 };
+      },
+    },
+    fetch(url) {
+      if (url === "/api/clients") {
+        return Promise.resolve({ ok: true, json: async () => [] });
+      }
+      return new Promise((resolve) => requests.push({ url, resolve }));
+    },
+    console,
+    renderTable() {},
+    allDocs: [],
+    allClients: [],
+    documentLoadSequence: 0,
+  };
+  vm.runInNewContext(
+    `${loadDocumentsSource.replace(/\n\n      function filterDocs$/, "")}; globalThis.runLoadDocuments = loadDocuments;`,
+    context,
+  );
+
+  const firstLoad = context.runLoadDocuments();
+  companySelect.value = "firm-b";
+  const secondLoad = context.runLoadDocuments();
+  const requestedCompanies = requests.map(({ url }) => new URL(url, "http://localhost").searchParams.get("companyId"));
+  assert.deepEqual(requestedCompanies, ["firm-a", "firm-b"]);
+
+  const response = (number) => ({
+    ok: true,
+    json: async () => [{ number }],
+  });
+  requests[1].resolve(response("firm-b"));
+  await secondLoad;
+  requests[0].resolve(response("firm-a"));
+  await firstLoad;
+  assert.equal(context.allDocs[0].number, "firm-b");
 });

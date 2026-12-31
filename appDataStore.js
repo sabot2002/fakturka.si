@@ -30,6 +30,7 @@ const DATA_MIGRATIONS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS app_data_migration
 const LEGACY_DATA_MIGRATION_KEY = "legacy_json_import_v1";
 const LEGACY_SMTP_CREDENTIALS_MIGRATION_KEY = "legacy_smtp_credentials_v1";
 const NORMALIZED_MASTER_DATA_MIGRATION_KEY = "normalized_master_data_v1";
+const COMPANY_SCOPED_NUMBER_COUNTERS_MIGRATION_KEY = "company_scoped_number_counters_v1";
 
 const STRUCTURED_TABLES = {
   companies: `CREATE TABLE companies_normalized_stage (
@@ -1040,6 +1041,17 @@ function clearLegacyCountersForCompany(dataDirectory, companyId) {
   return changed;
 }
 
+function getCompanyScopedLegacyCounterEntries(counters) {
+  return Object.entries(counters || {}).flatMap(([companyId, values]) => {
+    if (!values || typeof values !== "object" || Array.isArray(values)) return [];
+    return Object.entries(values).map(([documentType, lastNumber]) => ({
+      companyId,
+      documentType,
+      lastNumber,
+    }));
+  });
+}
+
 function clearLegacyCounterForSequence(dataDirectory, companyId, documentType) {
   const counterPath = path.join(dataDirectory, "counter.json");
   if (!fs.existsSync(counterPath)) return false;
@@ -1384,6 +1396,71 @@ async function setCounterIfUnchanged(companyId, documentType, year, expectedValu
   }
 }
 
+async function reconcileNumberCountersOnce(resolveHighestExisting) {
+  if (typeof resolveHighestExisting !== "function") {
+    throw new TypeError("Oprava číselníkov vyžaduje funkciu na zistenie existujúcich čísel.");
+  }
+
+  const connection = await getConnection();
+  let alreadyCompleted;
+  let counters;
+  try {
+    const [migrationRows] = await connection.execute(
+      "SELECT migration_key FROM app_data_migrations WHERE migration_key = ?",
+      [COMPANY_SCOPED_NUMBER_COUNTERS_MIGRATION_KEY],
+    );
+    alreadyCompleted = migrationRows.length > 0;
+    if (!alreadyCompleted) {
+      const [rows] = await connection.execute(
+        `SELECT company_id, document_type, year_value, last_number
+         FROM number_counters`,
+      );
+      counters = rows;
+    }
+  } finally {
+    connection.release();
+  }
+  if (alreadyCompleted) return 0;
+
+  let repaired = 0;
+  for (const counter of counters) {
+    const companyId = String(counter.company_id);
+    const documentType = String(counter.document_type).toUpperCase();
+    const year = String(counter.year_value);
+    const currentValue = Number(counter.last_number) || 0;
+    const highestExisting = Number(await resolveHighestExisting({
+      companyId,
+      documentType,
+      year,
+      currentValue,
+    }));
+    if (!Number.isSafeInteger(highestExisting) || highestExisting < 0) {
+      throw new Error(`Číslovanie ${documentType} firmy ${companyId} za rok ${year} vrátilo neplatný index.`);
+    }
+    if (highestExisting >= currentValue) continue;
+    if (await setCounterIfUnchanged(
+      companyId,
+      documentType,
+      year,
+      currentValue,
+      highestExisting,
+    )) {
+      repaired += 1;
+    }
+  }
+
+  const markerConnection = await getConnection();
+  try {
+    await markerConnection.execute(
+      "INSERT IGNORE INTO app_data_migrations (migration_key) VALUES (?)",
+      [COMPANY_SCOPED_NUMBER_COUNTERS_MIGRATION_KEY],
+    );
+  } finally {
+    markerConnection.release();
+  }
+  return repaired;
+}
+
 async function migrateLegacyData(dataDirectory, defaultSettings) {
   const settingsPath = path.join(dataDirectory, "settings.json");
   const companiesPath = path.join(dataDirectory, "companies.json");
@@ -1447,20 +1524,9 @@ async function migrateLegacyData(dataDirectory, defaultSettings) {
 
   if (fs.existsSync(counterPath)) {
     const counters = JSON.parse(fs.readFileSync(counterPath, "utf8"));
-    const companies = await getCompanies();
     const currentYear = String(new Date().getFullYear());
-    for (const documentType of ["CP", "FA", "ZP", "VF", "PP", "DP", "DDP", "DL", "OBJ"]) {
-      if (typeof counters[documentType] === "number") {
-        for (const company of companies) {
-          await reserveCounter(company.id, documentType, currentYear, counters[documentType]);
-        }
-      }
-    }
-    for (const [companyKey, value] of Object.entries(counters)) {
-      if (typeof value !== "object") continue;
-      for (const [documentType, lastNumber] of Object.entries(value)) {
-        await reserveCounter(companyKey, documentType, currentYear, Number(lastNumber) || 0);
-      }
+    for (const { companyId, documentType, lastNumber } of getCompanyScopedLegacyCounterEntries(counters)) {
+      await reserveCounter(companyId, documentType, currentYear, Number(lastNumber) || 0);
     }
   }
 
@@ -1477,6 +1543,7 @@ async function migrateLegacyData(dataDirectory, defaultSettings) {
 
 module.exports = {
   flattenSettings,
+  getCompanyScopedLegacyCounterEntries,
   mergeLegacySmtpPasswords,
   parseSettingsRow,
   normalizeCatalogPrices,
@@ -1500,6 +1567,7 @@ module.exports = {
   reserveCounter,
   allocateNextCounter,
   setCounterIfUnchanged,
+  reconcileNumberCountersOnce,
   clearLegacyCounterForSequence,
   migrateLegacyData,
 };

@@ -10,6 +10,8 @@ async function ensureSchema() {
       "005_expense_sync.sql",
       "006_expense_remote_deletions.sql",
       "007_expense_supplier_overrides.sql",
+      "008_expense_local_notes.sql",
+      "009_manual_expense_submissions.sql",
     ]) {
       const migrationPath = path.join(__dirname, "migrations", file);
       const statements = fs.readFileSync(migrationPath, "utf8")
@@ -17,6 +19,24 @@ async function ensureSchema() {
         .map((statement) => statement.trim())
         .filter(Boolean);
       for (const statement of statements) await connection.query(statement);
+    }
+    const [uploadHashIndexes] = await connection.query(
+      "SHOW INDEX FROM expense_attachments WHERE Key_name = 'uq_expense_local_upload_hash'",
+    );
+    if (uploadHashIndexes.length === 0) {
+      await connection.query(
+        `ALTER TABLE expense_attachments
+         ADD UNIQUE KEY uq_expense_local_upload_hash (company_id, source_type, remote_id, sha256)`,
+      );
+    }
+    const [supplierDicColumns] = await connection.query(
+      "SHOW COLUMNS FROM expense_supplier_overrides LIKE 'supplier_dic'",
+    );
+    if (supplierDicColumns.length === 0) {
+      await connection.query(
+        `ALTER TABLE expense_supplier_overrides
+         ADD COLUMN supplier_dic VARCHAR(32) NOT NULL DEFAULT ''`,
+      );
     }
   } finally {
     connection.release();
@@ -29,8 +49,11 @@ function parseJson(value) {
 }
 
 function mapExpense(row) {
+  const rawData = parseJson(row.raw_data);
   return {
-    ...parseJson(row.raw_data),
+    ...rawData,
+    category: rawData.category ?? rawData.localManualMetadata?.category,
+    costCenter: rawData.costCenter ?? rawData.localManualMetadata?.costCenter,
     companyId: String(row.company_id),
     remoteId: String(row.remote_id),
     source: row.source,
@@ -55,8 +78,10 @@ function mapExpense(row) {
         id: String(row.local_supplier_id),
         name: String(row.local_supplier_name || ""),
         ico: String(row.local_supplier_ico || ""),
+        dic: String(row.local_supplier_dic || ""),
       }
       : null,
+    localNote: String(row.local_note || ""),
     syncedAt: row.synced_at instanceof Date ? row.synced_at.toISOString() : String(row.synced_at),
   };
 }
@@ -88,7 +113,10 @@ function sqlDateTime(value) {
   return date.toISOString().slice(0, 19).replace("T", " ");
 }
 
-async function upsertRemoteExpenses(companyId, expenses) {
+async function upsertRemoteExpenses(companyId, expenses, {
+  localNotes = {},
+  replaceLocalIds = {},
+} = {}) {
   const connection = await getPool().getConnection();
   try {
     await connection.beginTransaction();
@@ -101,7 +129,11 @@ async function upsertRemoteExpenses(companyId, expenses) {
           raw_data, synced_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
-          source = VALUES(source),
+          source = IF(
+            JSON_EXTRACT(raw_data, '$.localManualMetadata') IS NULL,
+            VALUES(source),
+            'MANUAL'
+          ),
           state = VALUES(state),
           name = VALUES(name),
           expense_number = VALUES(expense_number),
@@ -115,7 +147,15 @@ async function upsertRemoteExpenses(companyId, expenses) {
           received_at = VALUES(received_at),
           paid_at = VALUES(paid_at),
           approval_status = VALUES(approval_status),
-          raw_data = VALUES(raw_data),
+          raw_data = IF(
+            JSON_EXTRACT(raw_data, '$.localManualMetadata') IS NULL,
+            VALUES(raw_data),
+            JSON_SET(
+              VALUES(raw_data),
+              '$.localManualMetadata',
+              JSON_EXTRACT(raw_data, '$.localManualMetadata')
+            )
+          ),
           synced_at = VALUES(synced_at)`,
         [
           String(companyId),
@@ -138,6 +178,65 @@ async function upsertRemoteExpenses(companyId, expenses) {
           sqlDateTime(expense.syncedAt),
         ],
       );
+      if (Object.prototype.hasOwnProperty.call(localNotes, expense.remoteId)) {
+        await connection.execute(
+          `INSERT INTO expense_local_notes (company_id, remote_id, note)
+           VALUES (?, ?, ?)
+           ON DUPLICATE KEY UPDATE note = VALUES(note)`,
+          [String(companyId), String(expense.remoteId), String(localNotes[expense.remoteId])],
+        );
+      }
+      const localId = String(replaceLocalIds[expense.remoteId] || "");
+      if (localId && localId !== String(expense.remoteId)) {
+        const [localRows] = await connection.execute(
+          "SELECT raw_data FROM fakturuj_expenses WHERE company_id = ? AND remote_id = ? LIMIT 1",
+          [String(companyId), localId],
+        );
+        if (localRows[0]) {
+          const localData = parseJson(localRows[0].raw_data);
+          if (localData.localOnly !== true) {
+            throw new Error("Lokálny koncept sa medzitým zmenil a nemožno ho bezpečne spojiť.");
+          }
+          await connection.execute(
+            `UPDATE expense_attachments
+             SET remote_id = IF(remote_id = ?, ?, remote_id),
+                 linked_remote_id = IF(linked_remote_id = ?, ?, linked_remote_id)
+             WHERE company_id = ? AND (remote_id = ? OR linked_remote_id = ?)`,
+            [localId, String(expense.remoteId), localId, String(expense.remoteId),
+              String(companyId), localId, localId],
+          );
+          await connection.execute(
+            `INSERT INTO expense_local_notes (company_id, remote_id, note)
+             SELECT company_id, ?, note
+             FROM expense_local_notes
+             WHERE company_id = ? AND remote_id = ?
+             ON DUPLICATE KEY UPDATE note = IF(note = '', VALUES(note), note)`,
+            [String(expense.remoteId), String(companyId), localId],
+          );
+          await connection.execute(
+            "DELETE FROM expense_local_notes WHERE company_id = ? AND remote_id = ?",
+            [String(companyId), localId],
+          );
+          await connection.execute(
+            `INSERT INTO expense_supplier_overrides (
+               company_id, remote_id, supplier_id, supplier_name, supplier_ico, supplier_dic
+             )
+             SELECT company_id, ?, supplier_id, supplier_name, supplier_ico, supplier_dic
+             FROM expense_supplier_overrides
+             WHERE company_id = ? AND remote_id = ?
+             ON DUPLICATE KEY UPDATE remote_id = VALUES(remote_id)`,
+            [String(expense.remoteId), String(companyId), localId],
+          );
+          await connection.execute(
+            "DELETE FROM expense_supplier_overrides WHERE company_id = ? AND remote_id = ?",
+            [String(companyId), localId],
+          );
+          await connection.execute(
+            "DELETE FROM fakturuj_expenses WHERE company_id = ? AND remote_id = ?",
+            [String(companyId), localId],
+          );
+        }
+      }
     }
     await connection.commit();
   } catch (error) {
@@ -155,12 +254,16 @@ async function listRemoteExpenses(companyId) {
       `SELECT e.*, d.deleted_at AS remote_deleted_at,
               s.supplier_id AS local_supplier_id,
               s.supplier_name AS local_supplier_name,
-              s.supplier_ico AS local_supplier_ico
+              s.supplier_ico AS local_supplier_ico,
+              s.supplier_dic AS local_supplier_dic,
+              n.note AS local_note
        FROM fakturuj_expenses e
        LEFT JOIN expense_remote_deletions d
          ON d.company_id = e.company_id AND d.remote_id = e.remote_id
        LEFT JOIN expense_supplier_overrides s
          ON s.company_id = e.company_id AND s.remote_id = e.remote_id
+       LEFT JOIN expense_local_notes n
+         ON n.company_id = e.company_id AND n.remote_id = e.remote_id
        WHERE e.company_id = ?
        ORDER BY COALESCE(e.issue_date, e.received_at, 0) DESC, e.remote_id DESC`,
       [String(companyId)],
@@ -178,16 +281,138 @@ async function getRemoteExpense(companyId, remoteId) {
       `SELECT e.*, d.deleted_at AS remote_deleted_at,
               s.supplier_id AS local_supplier_id,
               s.supplier_name AS local_supplier_name,
-              s.supplier_ico AS local_supplier_ico
+              s.supplier_ico AS local_supplier_ico,
+              s.supplier_dic AS local_supplier_dic,
+              n.note AS local_note
        FROM fakturuj_expenses e
        LEFT JOIN expense_remote_deletions d
          ON d.company_id = e.company_id AND d.remote_id = e.remote_id
        LEFT JOIN expense_supplier_overrides s
          ON s.company_id = e.company_id AND s.remote_id = e.remote_id
+       LEFT JOIN expense_local_notes n
+         ON n.company_id = e.company_id AND n.remote_id = e.remote_id
        WHERE e.company_id = ? AND e.remote_id = ? LIMIT 1`,
       [String(companyId), String(remoteId)],
     );
     return rows[0] ? mapExpense(rows[0]) : null;
+  } finally {
+    connection.release();
+  }
+}
+
+async function setLocalExpenseNote(companyId, remoteId, note) {
+  const connection = await getPool().getConnection();
+  try {
+    await connection.execute(
+      `INSERT INTO expense_local_notes (company_id, remote_id, note)
+       VALUES (?, ?, ?)
+       ON DUPLICATE KEY UPDATE note = VALUES(note)`,
+      [String(companyId), String(remoteId), String(note)],
+    );
+  } finally {
+    connection.release();
+  }
+}
+
+async function getManualExpenseSubmission(companyId, draftId) {
+  const connection = await getPool().getConnection();
+  try {
+    const [rows] = await connection.execute(
+      `SELECT remote_id, request_hash, status, last_error, receipt_hash, receipt_uploaded
+       FROM manual_expense_submissions
+       WHERE company_id = ? AND draft_id = ? LIMIT 1`,
+      [String(companyId), String(draftId)],
+    );
+    const row = rows[0];
+    return row ? {
+      remoteId: row.remote_id ? String(row.remote_id) : "",
+      requestHash: String(row.request_hash),
+      status: String(row.status),
+      lastError: row.last_error || "",
+      receiptHash: row.receipt_hash ? String(row.receipt_hash) : "",
+      receiptUploaded: Number(row.receipt_uploaded) === 1,
+    } : null;
+  } finally {
+    connection.release();
+  }
+}
+
+async function createManualExpenseSubmission(companyId, draftId, requestHash) {
+  const connection = await getPool().getConnection();
+  try {
+    const [result] = await connection.execute(
+      `INSERT IGNORE INTO manual_expense_submissions
+         (company_id, draft_id, request_hash, status)
+       VALUES (?, ?, ?, 'PENDING')`,
+      [String(companyId), String(draftId), String(requestHash)],
+    );
+    return result.affectedRows === 1;
+  } finally {
+    connection.release();
+  }
+}
+
+async function updateManualExpenseSubmission(companyId, draftId, {
+  status,
+  requestHash,
+  remoteId = null,
+  lastError = null,
+}) {
+  if (!["PENDING", "CREATED", "FAILED"].includes(status)) {
+    throw new Error("Stav odoslania manuálnej faktúry nie je platný.");
+  }
+  const connection = await getPool().getConnection();
+  try {
+    const [result] = await connection.execute(
+      `UPDATE manual_expense_submissions
+       SET status = ?, request_hash = ?,
+           remote_id = COALESCE(?, remote_id),
+           last_error = ?, updated_at = UTC_TIMESTAMP()
+       WHERE company_id = ? AND draft_id = ?`,
+      [
+        status,
+        String(requestHash),
+        remoteId == null ? null : String(remoteId),
+        lastError == null ? null : String(lastError).slice(0, 4000),
+        String(companyId),
+        String(draftId),
+      ],
+    );
+    if (result.affectedRows === 0) {
+      throw new Error("Rozpracované odoslanie manuálnej faktúry sa nenašlo.");
+    }
+  } finally {
+    connection.release();
+  }
+}
+
+async function recordManualExpenseReceipt(companyId, draftId, sha256, uploaded = false) {
+  const connection = await getPool().getConnection();
+  try {
+    const [rows] = await connection.execute(
+      `SELECT receipt_hash FROM manual_expense_submissions
+       WHERE company_id = ? AND draft_id = ? LIMIT 1`,
+      [String(companyId), String(draftId)],
+    );
+    if (!rows[0] || (rows[0].receipt_hash && String(rows[0].receipt_hash) !== String(sha256))) {
+      return false;
+    }
+    const [result] = await connection.execute(
+      `UPDATE manual_expense_submissions
+       SET receipt_hash = COALESCE(receipt_hash, ?),
+           receipt_uploaded = IF(? = 1, 1, receipt_uploaded),
+           updated_at = UTC_TIMESTAMP()
+       WHERE company_id = ? AND draft_id = ?
+         AND (receipt_hash IS NULL OR receipt_hash = ?)`,
+      [
+        String(sha256),
+        uploaded ? 1 : 0,
+        String(companyId),
+        String(draftId),
+        String(sha256),
+      ],
+    );
+    return result.affectedRows > 0 || result.changedRows === 0;
   } finally {
     connection.release();
   }
@@ -198,18 +423,20 @@ async function setRemoteExpenseSupplierOverride(companyId, remoteId, supplier) {
   try {
     await connection.execute(
       `INSERT INTO expense_supplier_overrides (
-         company_id, remote_id, supplier_id, supplier_name, supplier_ico
-       ) VALUES (?, ?, ?, ?, ?)
+         company_id, remote_id, supplier_id, supplier_name, supplier_ico, supplier_dic
+       ) VALUES (?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
          supplier_id = VALUES(supplier_id),
          supplier_name = VALUES(supplier_name),
-         supplier_ico = VALUES(supplier_ico)`,
+         supplier_ico = VALUES(supplier_ico),
+         supplier_dic = VALUES(supplier_dic)`,
       [
         String(companyId),
         String(remoteId),
         String(supplier.id),
         String(supplier.name).slice(0, 255),
         String(supplier.ico || "").slice(0, 32),
+        String(supplier.dic || "").slice(0, 32),
       ],
     );
   } finally {
@@ -292,6 +519,54 @@ async function listAttachments(companyId) {
   }
 }
 
+async function listAttachmentsForExpense(companyId, remoteId) {
+  const connection = await getPool().getConnection();
+  try {
+    const [rows] = await connection.execute(
+      `SELECT * FROM expense_attachments
+       WHERE company_id = ? AND (remote_id = ? OR linked_remote_id = ?)
+       ORDER BY created_at, id`,
+      [String(companyId), String(remoteId), String(remoteId)],
+    );
+    return rows.map(mapAttachment);
+  } finally {
+    connection.release();
+  }
+}
+
+async function listExpenseArchiveEntries(companyId, remoteId) {
+  const connection = await getPool().getConnection();
+  try {
+    const [rows] = await connection.execute(
+      `SELECT * FROM expense_attachments
+       WHERE company_id = ? AND (remote_id = ? OR linked_remote_id = ?)
+       ORDER BY created_at, id`,
+      [String(companyId), String(remoteId), String(remoteId)],
+    );
+    return rows.map((row) => ({
+      ...mapAttachment(row),
+      relativePath: row.relative_path,
+    }));
+  } finally {
+    connection.release();
+  }
+}
+
+async function findAttachmentByHash(companyId, sha256) {
+  const connection = await getPool().getConnection();
+  try {
+    const [rows] = await connection.execute(
+      `SELECT * FROM expense_attachments
+       WHERE company_id = ? AND sha256 = ?
+       ORDER BY created_at, id LIMIT 1`,
+      [String(companyId), String(sha256)],
+    );
+    return rows[0] ? mapAttachment(rows[0]) : null;
+  } finally {
+    connection.release();
+  }
+}
+
 async function findAttachment(identity) {
   const connection = await getPool().getConnection();
   try {
@@ -308,6 +583,18 @@ async function findAttachment(identity) {
           String(identity.uidValidity),
           Number(identity.uid),
           Number(identity.attachmentIndex),
+        ],
+      );
+    } else if (identity.sourceType === "LOCAL_UPLOAD") {
+      [rows] = await connection.execute(
+        `SELECT id FROM expense_attachments
+         WHERE company_id = ? AND source_type = ? AND remote_id = ? AND sha256 = ?
+         LIMIT 1`,
+        [
+          String(identity.companyId),
+          identity.sourceType,
+          String(identity.remoteId),
+          String(identity.sha256),
         ],
       );
     } else {
@@ -374,6 +661,18 @@ async function insertAttachment(input, identity) {
           Number(identity.attachmentIndex),
         ],
       );
+    } else if (identity.sourceType === "LOCAL_UPLOAD") {
+      [rows] = await connection.execute(
+        `SELECT id FROM expense_attachments
+         WHERE company_id = ? AND source_type = ? AND remote_id = ? AND sha256 = ?
+         LIMIT 1`,
+        [
+          String(input.companyId),
+          identity.sourceType,
+          String(identity.remoteId),
+          String(input.file.sha256),
+        ],
+      );
     } else {
       [rows] = await connection.execute(
         `SELECT id FROM expense_attachments
@@ -409,7 +708,16 @@ async function addRemoteAttachment(input) {
   return insertAttachment(input, {
     sourceType: input.sourceType,
     remoteId: input.remoteId,
-    attachmentIndex: 0,
+    attachmentIndex: input.attachmentIndex ?? 0,
+  });
+}
+
+async function addLocalUploadAttachment(input) {
+  return insertAttachment(input, {
+    sourceType: "LOCAL_UPLOAD",
+    remoteId: input.remoteId,
+    attachmentIndex: null,
+    sha256: input.file.sha256,
   });
 }
 
@@ -420,6 +728,22 @@ async function hasRemoteAttachment(companyId, remoteId, sourceType) {
     sourceType,
     attachmentIndex: 0,
   }));
+}
+
+async function getRemoteAttachment(companyId, remoteId, sourceType) {
+  const connection = await getPool().getConnection();
+  try {
+    const [rows] = await connection.execute(
+      `SELECT * FROM expense_attachments
+       WHERE company_id = ? AND remote_id = ? AND source_type = ?
+       ORDER BY attachment_index, id LIMIT 1`,
+      [String(companyId), String(remoteId), String(sourceType)],
+    );
+    if (!rows[0]) return null;
+    return { ...mapAttachment(rows[0]), relativePath: rows[0].relative_path };
+  } finally {
+    connection.release();
+  }
 }
 
 async function getAttachment(companyId, attachmentId) {
@@ -550,22 +874,32 @@ async function claimAutomaticSync(companyId) {
 
 module.exports = {
   addEmailAttachment,
+  addLocalUploadAttachment,
   addRemoteAttachment,
   claimAutomaticSync,
   clearRemoteExpenseSupplierOverride,
   ensureSchema,
   getAttachment,
   getAttachmentById,
+  getManualExpenseSubmission,
+  findAttachmentByHash,
   getRemoteExpense,
+  getRemoteAttachment,
   getSyncState,
   hasArchivedExpenseDocument,
   hasRemoteAttachment,
   linkAttachment,
   listAttachments,
+  listAttachmentsForExpense,
+  listExpenseArchiveEntries,
   listRemoteExpenses,
   markRemoteExpenseDeleted,
   setChannelSyncResult,
+  setLocalExpenseNote,
+  createManualExpenseSubmission,
+  recordManualExpenseReceipt,
   setRemoteExpenseSupplierOverride,
+  updateManualExpenseSubmission,
   updateRemoteExpenseState,
   updateImapProgress,
   upsertRemoteExpenses,

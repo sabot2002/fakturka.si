@@ -69,10 +69,69 @@ async function fetchExpenseDetail({ apiConfig, expenseId, request = (...args) =>
   }
 }
 
+async function createExpense({
+  apiConfig,
+  payload,
+  request = (...args) => axios.post(...args),
+}) {
+  try {
+    const response = await request(
+      expenseUrl(apiConfig, "/expenses"),
+      payload,
+      { headers: expenseHeaders(apiConfig), timeout: 30000 },
+    );
+    if (response.data?.success !== true || !/^[a-f0-9]{24}$/i.test(String(response.data.id || ""))) {
+      const error = new Error("Odpoveď pri vytvorení nákladu z Fakturuj.si nemá očakávaný formát.");
+      error.remoteOutcomeUnknown = true;
+      throw error;
+    }
+    return {
+      id: String(response.data.id),
+      number: response.data.number == null ? "" : String(response.data.number),
+    };
+  } catch (error) {
+    const wrapped = wrapApiError(error);
+    wrapped.remoteOutcomeUnknown = error.remoteOutcomeUnknown
+      || !error.response
+      || error.response.status >= 500;
+    throw wrapped;
+  }
+}
+
+async function attachExpenseReceipt({
+  apiConfig,
+  expenseId,
+  buffer,
+  filename,
+  contentType,
+  request = (...args) => axios.post(...args),
+}) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    throw new Error("Príloha nákladu je prázdna alebo nemá platný formát.");
+  }
+  const form = new FormData();
+  form.append("receipt", new Blob([buffer], { type: contentType }), filename);
+  try {
+    const response = await request(
+      expenseUrl(apiConfig, `/expenses/${encodeURIComponent(expenseId)}/receipt`),
+      form,
+      { headers: expenseHeaders(apiConfig), timeout: 60000 },
+    );
+    if (response.data?.success !== true
+      || String(response.data.expenseId) !== String(expenseId)
+      || !response.data.fileId) {
+      throw new Error("Odpoveď pri nahrávaní prílohy do Fakturuj.si nemá očakávaný formát.");
+    }
+    return response.data;
+  } catch (error) {
+    throw wrapApiError(error);
+  }
+}
+
 async function fetchExpenseSuppliers({ apiConfig, request = (...args) => axios.get(...args) }) {
   try {
     const suppliers = await fetchFakturujSupplierContacts({ apiConfig, request });
-    return suppliers.map(({ id, name, ico }) => ({ id, name, ico }));
+    return suppliers.map(({ id, name, ico, dic }) => ({ id, name, ico, dic }));
   } catch (error) {
     throw wrapApiError(error);
   }
@@ -111,8 +170,8 @@ async function patchExpenseState({
   paidAt,
   request = (...args) => axios.patch(...args),
 }) {
-  if (!["NOT_PAID", "PAID"].includes(state)) {
-    throw new Error("Zmena stavu cez tento endpoint podporuje iba NOT_PAID a PAID.");
+  if (!["NOT_PAID", "PARTIALLY_PAID", "PAID"].includes(state)) {
+    throw new Error("Stav musí byť NOT_PAID, PARTIALLY_PAID alebo PAID.");
   }
   if (paidAt != null && (!Number.isSafeInteger(paidAt) || paidAt < 0)) {
     throw new Error("Dátum úhrady nemá platný formát.");
@@ -152,6 +211,8 @@ async function deleteExpense({ apiConfig, expenseId, request = (...args) => axio
 }
 
 module.exports = {
+  attachExpenseReceipt,
+  createExpense,
   deleteExpense,
   fetchExpenseDetail,
   fetchExpenseSuppliers,

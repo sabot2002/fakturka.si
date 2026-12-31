@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="sk">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pomoc | Fakturka.si</title>
+    <link rel="stylesheet" href="/navbar.css" />
+    <link rel="stylesheet" href="/help.css" />
+  </head>
+  <body>
+    <header class="help-page-header">
+      <nav class="top-nav" id="mainTopNav" aria-label="Hlavná navigácia">
+        <a href="/dashboard.html" class="top-nav-brand">Fakturka.si</a>
+        <div class="top-nav-links">
+          <!-- Odkazy sa generujú dynamicky cez navbar.js -->
+        </div>
+      </nav>
+      <div class="help-title">
+        <div>
+          <p class="help-eyebrow">Príručka aplikácie</p>
+          <h1>Pomoc</h1>
+          <p class="help-intro">Prehľad funkcií, pracovných postupov a užitočných odkazov.</p>
+        </div>
+        <div class="help-title-actions">
+          <button id="openHelpGalleryButton" class="help-button help-button-secondary" type="button">
+            Galéria obrázkov
+          </button>
+          <button id="addHelpArticleButton" class="help-button help-button-primary" type="button">
+            + Pridať vlastné vysvetlenie
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="help-content">
+      <p class="help-sharing-note">
+        Vlastné doplnenia sú spoločné pre všetkých prihlásených používateľov. Nevkladajte sem heslá,
+        API kľúče ani citlivé údaje.
+      </p>
+      <p id="helpStatus" class="help-status" role="status" aria-live="polite">Načítavam pomoc…</p>
+      <section id="helpArticles" class="help-articles" aria-label="Návody a doplnenia"></section>
+    </main>
+
+    <dialog id="helpEditorDialog" class="help-editor-dialog" aria-labelledby="helpEditorTitle">
+      <form id="helpEditorForm" class="help-editor-form">
+        <div class="help-editor-heading">
+          <div>
+            <p class="help-eyebrow">Spoločná príručka</p>
+            <h2 id="helpEditorTitle">Pridať vysvetlenie</h2>
+          </div>
+          <div class="help-editor-top-actions">
+            <button id="cancelHelpEditorButton" class="help-button help-button-secondary" type="button">Zrušiť</button>
+            <button id="saveHelpArticleButton" class="help-button help-button-primary" type="submit">Uložiť</button>
+            <button id="closeHelpEditorButton" class="help-button help-button-danger" type="button">Zavrieť</button>
+          </div>
+        </div>
+        <label>
+          Nadpis
+          <input id="helpArticleTitle" name="title" type="text" maxlength="180" required />
+        </label>
+        <input id="helpArticleId" name="id" type="hidden" />
+        <label>
+          Text
+          <textarea id="helpArticleBody" name="body" rows="8" maxlength="12000" required></textarea>
+        </label>
+        <div class="help-editor-tools">
+          <button id="insertHelpImageButton" class="help-button help-button-secondary" type="button">
+            Vybrať z galérie a vložiť
+          </button>
+          <span>Vybraná fotografia sa vloží do textu na pozíciu kurzora.</span>
+        </div>
+        <div class="help-link-fields">
+          <label>
+            Text odkazu (nepovinné)
+            <input id="helpArticleLinkLabel" name="linkLabel" type="text" maxlength="120" />
+          </label>
+          <label>
+            Adresa odkazu (nepovinné)
+            <input id="helpArticleLinkUrl" name="linkUrl" type="text" inputmode="url" maxlength="2048"
+              placeholder="/dashboard.html alebo https://…" />
+          </label>
+        </div>
+        <p class="help-editor-hint">Odkaz môže smerovať na stránku aplikácie alebo na webovú adresu.</p>
+        <p id="helpEditorStatus" class="help-status" role="status" aria-live="polite"></p>
+      </form>
+    </dialog>
+
+    <dialog id="helpGalleryDialog" class="help-editor-dialog help-gallery-dialog" aria-labelledby="helpGalleryTitle">
+      <div class="help-gallery">
+        <div class="help-editor-heading">
+          <div>
+            <p class="help-eyebrow">Spoločná galéria</p>
+            <h2 id="helpGalleryTitle">Galéria obrázkov</h2>
+          </div>
+          <button id="closeHelpGalleryButton" class="help-button help-button-danger" type="button">Zavrieť</button>
+        </div>
+        <p id="helpGalleryStatus" class="help-status" role="status" aria-live="polite"></p>
+        <p id="helpGallerySelectHint" class="help-sharing-note" hidden>
+          Vyberte obrázok, ktorý chcete vložiť do článku.
+        </p>
+        <div class="help-gallery-forms">
+          <form id="helpGalleryCategoryForm" class="help-gallery-form">
+            <h3>Nová kategória</h3>
+            <label>
+              Názov kategórie
+              <input name="name" type="text" maxlength="120" required />
+            </label>
+            <button class="help-button help-button-primary" type="submit">Vytvoriť kategóriu</button>
+          </form>
+          <form id="helpGalleryUploadForm" class="help-gallery-form">
+            <h3>Nahrať fotografiu</h3>
+            <label>
+              Súbor (JPEG, PNG alebo WebP, najviac 5 MB)
+              <input name="image" type="file" accept="image/jpeg,image/png,image/webp" required />
+            </label>
+            <label>Názov<input name="title" type="text" maxlength="255" required /></label>
+            <label>Alternatívny text<input name="altText" type="text" maxlength="500" /></label>
+            <label>Kategória<select name="categoryId"></select></label>
+            <button class="help-button help-button-primary" type="submit">Nahrať do galérie</button>
+          </form>
+          <form id="helpGalleryLinkForm" class="help-gallery-form">
+            <h3>Pridať externý obrázok</h3>
+            <label>
+              Priamy odkaz na obrázok (HTTPS)
+              <input name="url" type="url" inputmode="url" placeholder="https://…" maxlength="2048" required />
+            </label>
+            <label>Názov<input name="title" type="text" maxlength="255" required /></label>
+            <label>Alternatívny text<input name="altText" type="text" maxlength="500" /></label>
+            <label>Kategória<select name="categoryId"></select></label>
+            <button class="help-button help-button-primary" type="submit">Pridať odkaz</button>
+            <p class="help-editor-hint">Odkaz sa načíta priamo v prehliadači; použite dôveryhodnú adresu obrázka.</p>
+          </form>
+        </div>
+        <div class="help-gallery-toolbar">
+          <label>
+            Filtrovať podľa kategórie
+            <select id="helpGalleryFilter"></select>
+          </label>
+          <div id="helpGalleryCategories" class="help-gallery-categories" aria-label="Správa kategórií"></div>
+        </div>
+        <section id="helpGalleryItems" class="help-gallery-items" aria-label="Obrázky v galérii"></section>
+      </div>
+    </dialog>
+
+    <script src="/navbar.js"></script>
+    <script src="/appVersion.js"></script>
+    <script src="/help.js"></script>
+  </body>
+</html>

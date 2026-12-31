@@ -171,6 +171,123 @@ function mergeSupplierContact(client, supplier, companyId) {
   return { updated, changed };
 }
 
+function findRemoteSupplierForContact(suppliers, contact) {
+  const contactIco = normalizeIdentity(contact.ico);
+  const contactDic = normalizeIdentity(contact.dic);
+  const contactName = normalizeIdentity(contact.name);
+  const matches = suppliers.filter((supplier) => {
+    const supplierIco = normalizeIdentity(supplier.ico);
+    const supplierDic = normalizeIdentity(supplier.dic);
+    if ((contactIco && supplierIco && contactIco !== supplierIco)
+      || (contactDic && supplierDic && contactDic !== supplierDic)) return false;
+    if (contactIco || contactDic) {
+      return (contactIco && supplierIco === contactIco)
+        || (contactDic && supplierDic === contactDic);
+    }
+    return !supplierIco && !supplierDic
+      && contactName && normalizeIdentity(supplier.name) === contactName;
+  });
+  if (matches.length > 1) {
+    throw new Error(`Dodávateľa ${contact.name} nemožno jednoznačne priradiť vo Fakturuj.si.`);
+  }
+  return matches[0] || null;
+}
+
+function buildSupplierCreatePayload(apiConfig, contact) {
+  const payload = {
+    companyId: apiConfig.fakturujCompanyId,
+    companyName: String(contact.name || "").trim(),
+    clientType: "SUPPLIER",
+    countryObject: { countryCode: "SK", name: "Slovensko" },
+  };
+  for (const [local, remote] of [
+    ["ico", "ico"],
+    ["dic", "dic"],
+    ["icDph", "icDph"],
+    ["email", "email"],
+    ["address", "street"],
+    ["city", "city"],
+    ["zip", "postalCode"],
+    ["iban", "iban"],
+    ["swift", "swift"],
+    ["defaultNote", "note"],
+  ]) {
+    if (String(contact[local] || "").trim()) payload[remote] = String(contact[local]).trim();
+  }
+  if (contact.phone) {
+    const digits = String(contact.phone).replace(/\D/g, "");
+    if (digits) {
+      payload.phoneNumber = {
+        prefix: digits.length > 9 ? digits.slice(0, -9) : "421",
+        value: digits.length > 9 ? digits.slice(-9) : digits,
+      };
+    }
+  }
+  return payload;
+}
+
+async function ensureFakturujSupplierContact({
+  apiConfig,
+  companyId,
+  contact,
+  getClients,
+  saveClient,
+  getRequest = (...args) => axios.get(...args),
+  request = (...args) => axios.post(...args),
+}) {
+  validateApiConfig(apiConfig);
+  const normalizedCompanyId = String(companyId || "").trim();
+  if (!normalizedCompanyId || !contact || !isSupplier(contact) || !canBelongToCompany(contact, normalizedCompanyId)) {
+    throw new Error("Vybraný kontakt nie je dostupným dodávateľom tejto firmy.");
+  }
+  if (typeof getClients !== "function" || typeof saveClient !== "function") {
+    throw new Error("Priradenie dodávateľa nemá nakonfigurované lokálne úložisko.");
+  }
+
+  const localClients = await getClients();
+  if (!Array.isArray(localClients)) throw new Error("Lokálny zoznam kontaktov nemá očakávaný formát.");
+  const current = localClients.find((client) => String(client.id) === String(contact.id));
+  if (!current || !isSupplier(current) || !canBelongToCompany(current, normalizedCompanyId)) {
+    throw new Error("Vybraný dodávateľ sa nenašiel alebo k nemu nemáte prístup.");
+  }
+
+  const suppliers = await fetchFakturujSupplierContacts({ apiConfig, request: getRequest });
+  const linkedId = String(current.fakturujIds?.[normalizedCompanyId]?.supplier || "");
+  if (linkedId) {
+    const linkedSupplier = suppliers.find((supplier) => supplier.id === linkedId);
+    if (!linkedSupplier) {
+      throw new Error(`Dodávateľ ${current.name} má neplatné priradenie vo Fakturuj.si. Synchronizujte kontakty.`);
+    }
+    return { contact: current, supplier: linkedSupplier };
+  }
+
+  let supplier = findRemoteSupplierForContact(suppliers, current);
+  if (!supplier) {
+    const response = await request(
+      `${apiConfig.url.replace(/\/+$/, "")}/clients`,
+      buildSupplierCreatePayload(apiConfig, current),
+      {
+        headers: { Authorization: `Bearer ${apiConfig.key}` },
+        timeout: 30000,
+      },
+    );
+    const id = String(response.data?.id || "");
+    if (response.data?.success !== true || !/^[a-f0-9]{24}$/i.test(id)) {
+      throw new Error("Fakturuj.si nevytvoril dodávateľa alebo vrátil neplatné ID.");
+    }
+    supplier = {
+      id,
+      name: current.name,
+      ico: String(current.ico || ""),
+      dic: String(current.dic || ""),
+    };
+  }
+
+  const { updated } = mergeSupplierContact(current, supplier, normalizedCompanyId);
+  await saveClient(updated);
+  return { contact: updated, supplier };
+}
+
 async function syncFakturujSupplierContacts({
   apiConfig,
   companyId,
@@ -228,6 +345,7 @@ async function syncFakturujSupplierContacts({
 }
 
 module.exports = {
+  ensureFakturujSupplierContact,
   fetchFakturujSupplierContacts,
   syncFakturujSupplierContacts,
 };

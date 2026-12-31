@@ -230,6 +230,7 @@
         <thead>
           <tr>
             <th>Názov</th>
+            <th>Lokálny identifikátor</th>
             <th>IČO</th>
             <th>DIČ</th>
             <th>Mesto</th>
@@ -300,11 +301,11 @@
             const tbody = document.getElementById("companiesBody");
             tbody.innerHTML = "";
             if (data.length === 0) {
-              tbody.innerHTML = '<tr><td colspan="6">Nemáte priradenú žiadnu firmu. Požiadajte Administrátora o pridelenie prístupu.</td></tr>';
+              tbody.innerHTML = '<tr><td colspan="7">Nemáte priradenú žiadnu firmu. Požiadajte Administrátora o pridelenie prístupu.</td></tr>';
               return;
             }
             data.forEach((c) => {
-              tbody.innerHTML += `
+              tbody.insertAdjacentHTML("beforeend", `
                         <tr>
                             <td><strong>${c.name}</strong></td>
                             <td>${c.ico || "-"}</td>
@@ -313,13 +314,15 @@
                               <td>${vatStatusLabels[c.vatPayerType] || "Nenastavený"}</td>
                             <td><button class="btn btn-warning btn-small" onclick='editCompany(${JSON.stringify(c).replace(/'/g, "&#39;")})'>Upraviť</button></td>
                         </tr>
-                    `;
+                    `);
+              const identifierCell = tbody.lastElementChild.insertCell(1);
+              identifierCell.textContent = c.id == null || c.id === "" ? "-" : String(c.id);
             });
           })
           .catch((error) => {
             console.error("Nepodarilo sa načítať firmy", error);
             document.getElementById("companiesBody").innerHTML =
-              `<tr><td colspan="6">${error.message}</td></tr>`;
+              `<tr><td colspan="7">${error.message}</td></tr>`;
           });
       }
 

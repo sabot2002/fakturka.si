@@ -143,6 +143,7 @@ test("shows the numbering preview button beside Lock / Unlock", async () => {
 
   assert.match(navbar.getMenuHtml(), /id="globalAdminBtn"[\s\S]*id="documentNumberingBtn"/);
   assert.match(navbar.getMenuHtml(), /Číslovanie/);
+  assert.match(navbar.getMenuHtml(), /href="\/help\.html"[^>]*>❔ Pomoc/);
 });
 
 test("updates backup menu visibility immediately when regular user's admin mode changes", async () => {
